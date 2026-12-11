@@ -1,0 +1,16 @@
+## Interface: 16001
+## Title: ABR | Core UI
+## Notes: Configurable unit frames and active action bars
+## Version: 1.1.0-alpha.40
+## SavedVariables: ABRDB
+Layout.lua
+NativeAura.xml
+Core.lua
+Markers.lua
+Editor.lua
+Natives.lua
+Actions.lua
+Minimap.lua
+
+Experience.lua
+Toolbox.lua

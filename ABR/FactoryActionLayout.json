@@ -1,0 +1,74 @@
+{
+  "version": 1,
+  "width": 1920,
+  "height": 1080,
+  "bars": [
+    {
+      "name": "Action bar 1",
+      "count": 12,
+      "cols": 12,
+      "size": 44,
+      "gap": 3,
+      "x": 680,
+      "y": 1027,
+      "edge": "#8b7954",
+      "alpha": 100,
+      "keys": true,
+      "cool": true,
+      "glow": true
+    },
+    {
+      "name": "Action bar 2",
+      "count": 12,
+      "cols": 12,
+      "size": 44,
+      "gap": 3,
+      "x": 680,
+      "y": 979,
+      "edge": "#8b7954",
+      "alpha": 100,
+      "keys": true,
+      "cool": true,
+      "glow": true
+    },
+    {
+      "name": "Utility bar",
+      "count": 8,
+      "cols": 8,
+      "size": 24,
+      "gap": 3,
+      "x": 679,
+      "y": 903,
+      "edge": "#555967",
+      "alpha": 100,
+      "keys": false,
+      "cool": false,
+      "glow": false
+    },
+    {
+      "name": "Action bar 2 copy",
+      "count": 12,
+      "cols": 12,
+      "size": 44,
+      "gap": 3,
+      "x": 680,
+      "y": 932,
+      "edge": "#8b7954",
+      "alpha": 100,
+      "keys": true,
+      "cool": true,
+      "glow": true
+    }
+  ],
+  "natives": {
+    "Main action bar": true,
+    "Additional action bars": true,
+    "Decorative artwork": true,
+    "Experience / reputation bar": true,
+    "Micro menu": true,
+    "Bag buttons": true,
+    "Stance bar": true,
+    "Pet action bar": true
+  },
+  "notes": "utilitybar optional"
+}

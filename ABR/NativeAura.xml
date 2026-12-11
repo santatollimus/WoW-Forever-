@@ -1,0 +1,23 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/">
+  <!-- Adapted from YUI party.xml, Copyright (c) 2026 TheYan3, MIT; see LICENSE-YUI.txt. -->
+  <ScopedModifier useForbiddenObjectTable="true">
+    <AuraButton name="ABRNativeAuraTemplate" inherits="CustomAuraButtonTemplate" virtual="true">
+      <Size x="14" y="14"/>
+      <Layers><Layer level="ARTWORK"><Texture parentKey="Icon" setAllPoints="true"><TexCoords left="0.08" right="0.92" top="0.08" bottom="0.92"/></Texture></Layer><Layer level="OVERLAY"><Texture parentKey="DispelBorder" setAllPoints="true"/><Texture parentKey="DispelGlow" alpha="0.8"><Anchors><Anchor point="TOPLEFT" x="-4" y="4"/><Anchor point="BOTTOMRIGHT" x="4" y="-4"/></Anchors></Texture><FontString parentKey="ApplicationCount" inherits="GameFontHighlightSmall" justifyH="RIGHT"><Anchors><Anchor point="BOTTOMRIGHT" x="-1" y="1"/></Anchors><Color r="1" g="1" b="1" a="1"/></FontString></Layer></Layers>
+      <Frames><Cooldown parentKey="Cooldown" inherits="CooldownFrameTemplate" setAllPoints="true" reverse="true" drawSwipe="true" hideCountdownNumbers="true" drawEdge="false" drawBling="false"/></Frames>
+    </AuraButton>
+    <AuraButton name="ABRNativeTargetAuraTemplate" inherits="CustomAuraButtonTemplate" virtual="true">
+      <Size x="32" y="32"/>
+      <Layers><Layer level="ARTWORK"><Texture parentKey="Icon" setAllPoints="true"><TexCoords left="0.08" right="0.92" top="0.08" bottom="0.92"/></Texture></Layer><Layer level="OVERLAY"><Texture parentKey="DispelBorder" setAllPoints="true"/><Texture parentKey="DispelGlow" alpha="0.8"><Anchors><Anchor point="TOPLEFT" x="-4" y="4"/><Anchor point="BOTTOMRIGHT" x="4" y="-4"/></Anchors></Texture><FontString parentKey="ApplicationCount" inherits="GameFontHighlightSmall" justifyH="RIGHT"><Anchors><Anchor point="BOTTOMRIGHT" x="-1" y="1"/></Anchors><Color r="1" g="1" b="1" a="1"/></FontString></Layer></Layers>
+      <Frames><Cooldown parentKey="Cooldown" inherits="CooldownFrameTemplate" setAllPoints="true" reverse="true" hideCountdownNumbers="true" drawSwipe="true" drawEdge="false" drawBling="false"/></Frames>
+    </AuraButton>
+    <AuraButton name="ABRPartyDebuffTintTemplate" inherits="CustomAuraButtonTemplate" virtual="true">
+      <Size x="18" y="18"/>
+      <Layers><Layer level="ARTWORK"><Texture parentKey="Tint" setAllPoints="true"/></Layer></Layers>
+    </AuraButton>
+    <AuraButton name="ABRPartyDebuffIconTemplate" inherits="CustomAuraButtonTemplate" virtual="true">
+      <Size x="18" y="18"/>
+      <Layers><Layer level="OVERLAY"><Texture parentKey="Icon" setAllPoints="true"><TexCoords left="0.08" right="0.92" top="0.08" bottom="0.92"/></Texture></Layer></Layers>
+    </AuraButton>
+  </ScopedModifier>
+</Ui>
