@@ -7,8 +7,7 @@ local APPEARANCES = {
     {key="azure",   name="Azure Whelp",    display=6293,  tint={0.435,0.812,0.945}, glowTint={0.08,0.34,1.00}}, -- Saturated azure-blue aura; selector swatch unchanged
     {key="dark",    name="Dark Whelp",     display=6288,  tint={0.204,0.180,0.157}, glowTint={1.000,0.420,0.060}},
     {key="bronze",  name="Bronze Whelp",   display=6292,  tint={0.659,0.361,0.141}, glowTint={1.000,0.850,0.340}},
-    {key="wisp",    name="Wisp",           display=10045, tint={0.761,0.973,1.000}}, -- Wisp first swatch
-    {key="sprite",  name="Sprite Darter",  display=6294,  tint={0.941,0.525,0.604}}, -- Sprite middle swatch
+    {key="sprite",  name="Sprite Darter",  display=6294,  tint={0.941,0.525,0.604}},
 }
 local wardrobe
 local previewModel, previewHalo, previewSparks, previewTitle, previewHint
@@ -31,12 +30,11 @@ local function PreviewAppearance(item)
         previewHint:SetText("Model API unavailable")
     end
     local tint=item.glowTint or item.tint
-    local visible=item.key~="wisp"
     previewHalo:SetVertexColor(tint[1],tint[2],tint[3])
-    previewHalo:SetAlpha(visible and 0.85 or 0)
+    previewHalo:SetAlpha(0.85)
     for _,spark in ipairs(previewSparks) do
         spark:SetVertexColor(tint[1],tint[2],tint[3])
-        spark:SetAlpha(visible and 0.72 or 0)
+        spark:SetAlpha(0.72)
     end
 end
 -- The quick-cycle dot and /sb wardrobe share one ordered appearance list.
@@ -92,7 +90,7 @@ function SparkleButtWardrobeSelect(key)
         if item.key==key then selected=item; break end
     end
     if not selected then
-        Announce("Unknown appearance. Try /sb wardrobe or /sb look emerald|crimson|azure|dark|bronze|wisp|sprite")
+        Announce("Unknown appearance. Try /sb wardrobe or /sb look emerald|crimson|azure|dark|bronze|sprite")
         return
     end
     if not SparkleButtDB then

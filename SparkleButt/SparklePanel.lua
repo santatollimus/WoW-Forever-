@@ -1,13 +1,14 @@
--- SparkleButt Combat Panel v0.6.57 nameplate-first deduplication
+-- SparkleButt Combat Panel v0.6.59 nameplate-first deduplication + threat cues
 -- Display-only, movable, non-secure frame. Does not call targeting functions.
 -- The WoW client exposes nameplate units only when their nameplates are present;
 -- this is NOT a radar for enemies outside the client's exposed unit set.
 local panel, rows
 local positioning = false
+local dragging = false
 local testMode = false -- manually toggled, never saved
 local elapsed = 0
 local MAX_ROWS = 12
-local WIDTH, HEIGHT, GAP = 128, 28, 4
+local WIDTH, HEIGHT, GAP = 128, 34, 4
 
 local function DB()
     SparkleButtDB = SparkleButtDB or {}
@@ -40,6 +41,19 @@ end
 local function Combat()
     return SafeCall(UnitAffectingCombat, "player") or (type(InCombatLockdown)=="function" and InCombatLockdown()) or false
 end
+-- Threat is a discrete client-provided state, not an estimated percentage.
+-- 0: low; 1: high but not tanking; 2: insecurely tanking; 3: securely tanking.
+-- No threat value is fabricated when the API is unavailable or protected.
+local function ThreatState(unit)
+    if not unit then return nil end -- synthetic rows pass their own state
+    local status = Plain(SafeCall(UnitThreatSituation, "player", unit))
+    if type(status) ~= "number" then return nil end
+    if status == 0 or status == 1 or status == 2 or status == 3 then
+        return status
+    end
+    return nil
+end
+
 local function SetAnchor()
     if not panel then return end
     local db=DB()
@@ -58,6 +72,7 @@ local function StoreAnchor()
 end
 local function MakeRow(parent, index)
     local row=CreateFrame("Frame",nil,parent)
+    row:EnableMouse(false)
     row:SetSize(WIDTH,HEIGHT)
     row:SetPoint("TOPLEFT",parent,"TOPLEFT",0,-(index-1)*(HEIGHT+GAP))
     local bg=row:CreateTexture(nil,"BACKGROUND")
@@ -79,16 +94,28 @@ local function MakeRow(parent, index)
     level:SetJustifyH("RIGHT")
     level:SetTextColor(0.82,0.73,0.69)
     local barBg=row:CreateTexture(nil,"ARTWORK")
-    barBg:SetPoint("BOTTOMLEFT",row,"BOTTOMLEFT",5,4)
-    barBg:SetSize(WIDTH-10,9)
+    barBg:SetPoint("BOTTOMLEFT",row,"BOTTOMLEFT",5,11)
+    barBg:SetSize(WIDTH-10,8)
     barBg:SetColorTexture(0.26,0.10,0.11,0.95)
     -- Native StatusBar accepts secret health values without Lua arithmetic.
     local bar=CreateFrame("StatusBar",nil,row)
+    bar:EnableMouse(false)
     bar:SetAllPoints(barBg)
     bar:SetStatusBarTexture("Interface\\TARGETINGFRAME\\UI-StatusBar")
     bar:SetStatusBarColor(0.72,0.19,0.22,0.95)
     bar:SetMinMaxValues(0,100)
     bar:SetValue(100)
+    -- Thin discrete threat thermometer. Gold targeting edges remain separate.
+    local threatBg=row:CreateTexture(nil,"ARTWORK")
+    threatBg:SetPoint("BOTTOMLEFT",row,"BOTTOMLEFT",5,4)
+    threatBg:SetSize(WIDTH-10,4)
+    threatBg:SetColorTexture(0.20,0.20,0.20,0.8)
+    local threat=CreateFrame("StatusBar",nil,row)
+    threat:EnableMouse(false)
+    threat:SetAllPoints(threatBg)
+    threat:SetStatusBarTexture("Interface\\TARGETINGFRAME\\UI-StatusBar")
+    threat:SetMinMaxValues(0,4)
+    threat:SetValue(0)
     -- A display-only target indicator; never calls TargetUnit or creates secure actions.
     row.targetEdge={}
     for _,spec in ipairs({{"TOPLEFT","TOPRIGHT",2}, {"BOTTOMLEFT","BOTTOMRIGHT",2}}) do
@@ -109,10 +136,25 @@ local function MakeRow(parent, index)
         edge:Hide()
         row.targetEdge[#row.targetEdge+1]=edge
     end
-    row.name, row.level, row.bar=name,level,bar
+    row.name, row.level, row.bar, row.threat=name,level,bar,threat
     row:Hide()
     return row
 end
+-- Only capture mouse input while Ctrl is held. Releasing Ctrl ends a drag.
+local function StopDrag()
+    if not dragging then return end
+    dragging=false
+    panel:StopMovingOrSizing()
+    StoreAnchor()
+end
+
+local function UpdateMouse()
+    if not panel then return end
+    local ctrl=IsControlKeyDown() and true or false
+    if dragging and (not ctrl or not IsMouseButtonDown("LeftButton")) then StopDrag() end
+    panel:EnableMouse(ctrl and panel:IsShown())
+end
+
 local function Build()
     if panel then return end
     panel=CreateFrame("Frame","SparkleButtCombatPanel",UIParent)
@@ -120,20 +162,24 @@ local function Build()
     panel:SetFrameStrata("HIGH")
     panel:SetClampedToScreen(true)
     panel:SetMovable(true)
-    panel:EnableMouse(true)
+    panel:EnableMouse(false)
     panel:RegisterForDrag("LeftButton")
-    panel:SetScript("OnDragStart",function(self) self:StartMoving() end)
-    panel:SetScript("OnDragStop",function(self)
-        self:StopMovingOrSizing()
-        StoreAnchor()
+    panel:SetScript("OnDragStart",function(self)
+        if IsControlKeyDown() then
+            self:StartMoving()
+            dragging=true
+        end
     end)
+    panel:SetScript("OnDragStop",function() StopDrag(); UpdateMouse() end)
+    panel:SetScript("OnShow",UpdateMouse)
+    panel:SetScript("OnHide",function(self) StopDrag(); self:EnableMouse(false) end)
     SetAnchor()
     rows={}
     for i=1,MAX_ROWS do rows[i]=MakeRow(panel,i) end
     panel.title=panel:CreateFontString(nil,"OVERLAY","GameFontNormalSmall")
     panel.title:SetPoint("TOPLEFT",panel,"TOPLEFT",5,1)
     panel.title:SetTextColor(1,0.65,0.65)
-    panel.title:SetText("Panel positioning - drag to move")
+    panel.title:SetText("Panel positioning - Ctrl-drag to move")
     panel.title:Hide()
     panel.placeholder=panel:CreateTexture(nil,"BACKGROUND")
     panel.placeholder:SetPoint("TOPLEFT",panel,"TOPLEFT",0,16)
@@ -241,9 +287,9 @@ function SparkleButtPanelRefresh()
     if testMode then
         -- Synthetic data to verify drawing independent of combat and nameplate APIs.
         entries={
-            {name="TEST Highwayman",level=17,hp=73,hpMax=100,isTarget=true},
-            {name="TEST Pathstalker",level=16,hp=45,hpMax=100},
-            {name="TEST Knuckleduster",level=17,hp=100,hpMax=100},
+            {name="TEST Highwayman",level=17,hp=73,hpMax=100,isTarget=true, threatState=0},
+            {name="TEST Pathstalker",level=16,hp=45,hpMax=100,threatState=1},
+            {name="TEST Knuckleduster",level=17,hp=100,hpMax=100,threatState=3},
         }
     end
     for i=1,MAX_ROWS do
@@ -264,6 +310,23 @@ function SparkleButtPanelRefresh()
                 row.bar:SetValue(100)
                 row.bar:SetAlpha(0.25)
             end
+            -- Keep the target border gold regardless of the threat state.
+            local state = testMode and data.threatState or ThreatState(data.unit)
+            if state == 0 then
+                row.threat:SetStatusBarColor(0.22,0.75,0.37,1) -- green
+                row.threat:SetValue(1)
+            elseif state == 1 then
+                row.threat:SetStatusBarColor(0.96,0.76,0.20,1) -- yellow
+                row.threat:SetValue(2)
+            elseif state == 2 then
+                row.threat:SetStatusBarColor(0.96,0.46,0.14,1) -- orange
+                row.threat:SetValue(3)
+            elseif state == 3 then
+                row.threat:SetStatusBarColor(0.89,0.18,0.20,1) -- red
+                row.threat:SetValue(4)
+            else
+                row.threat:SetValue(0) -- gray background = unavailable
+            end
             for _,edge in ipairs(row.targetEdge) do edge:SetShown(data.isTarget==true) end
             row:Show()
         else
@@ -274,9 +337,9 @@ function SparkleButtPanelRefresh()
     panel.title:SetShown(positioning or testMode)
     panel.placeholder:SetShown(positioning and #entries==0 and not testMode)
     if testMode then
-        panel.title:SetText("TEST ONLY - synthetic enemies - drag to move")
+        panel.title:SetText("TEST ONLY - synthetic enemies - Ctrl-drag to move")
     elseif positioning then
-        panel.title:SetText(db.panelEnabled and "Panel positioning - drag to move" or "Panel disabled - positioning preview")
+        panel.title:SetText(db.panelEnabled and "Panel positioning - Ctrl-drag to move" or "Panel disabled - positioning preview")
     end
     if positioning or testMode or (showRows and #entries>0) then panel:Show() else panel:Hide() end
 end
@@ -287,7 +350,7 @@ function SparkleButtPanelDiagnostic(command)
     if command=="test" then
         testMode=not testMode
         SparkleButtPanelRefresh()
-        Say("TEST "..(testMode and "ON: 3 synthetic rows should appear and be draggable." or "OFF: normal display resumed."))
+        Say("TEST "..(testMode and "ON: 3 synthetic rows should appear and be Ctrl-draggable." or "OFF: normal display resumed."))
         return
     end
     local db=DB()
@@ -295,7 +358,7 @@ function SparkleButtPanelDiagnostic(command)
     local entries=GetEntries()
     local target=Plain(SafeCall(UnitName,"target")) or "[protected or unavailable]"
     local targetExists=SafeCall(UnitExists,"target") and "yes" or "no"
-    Say("v0.6.57 status: enabled="..tostring(db.panelEnabled)..", combat="..tostring(combat)..", positioning="..tostring(positioning)..", test="..tostring(testMode))
+    Say("v0.6.59 status: enabled="..tostring(db.panelEnabled)..", combat="..tostring(combat)..", positioning="..tostring(positioning)..", test="..tostring(testMode))
     Say("target="..tostring(target).." (exists="..targetExists.."), eligible enemies="..tostring(#entries)..", panel visible="..tostring(panel:IsShown()))
     Say("panel anchor: x="..tostring(math.floor(db.panelX)).." y="..tostring(math.floor(db.panelY))..". Use /sb panel test for 3 fake rows.")
 end
@@ -310,22 +373,25 @@ function SparkleButtPanelPositionToggle()
     Build()
     positioning=not positioning
     SparkleButtPanelRefresh()
-    Say(positioning and "Positioning ON: drag the panel; /sb panel to finish." or "Positioning OFF: normal combat display restored.")
+    Say(positioning and "Positioning ON: Ctrl-drag the panel; /sb panel to finish." or "Positioning OFF: normal combat display restored.")
 end
 local events=CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
+events:RegisterEvent("MODIFIER_STATE_CHANGED")
 events:RegisterEvent("PLAYER_REGEN_DISABLED")
 events:RegisterEvent("PLAYER_REGEN_ENABLED")
 events:RegisterEvent("PLAYER_TARGET_CHANGED")
 events:RegisterEvent("NAME_PLATE_UNIT_ADDED")
 events:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
 events:SetScript("OnEvent",function(_,event)
+    if event=="MODIFIER_STATE_CHANGED" then UpdateMouse(); return end
     if event=="PLAYER_LOGIN" then DB(); Build() end
     if panel then SparkleButtPanelRefresh() end
 end)
 -- Keep the watcher shown even when the combat display is hidden.
 -- Otherwise it can never recover after the initial empty combat scan.
 events:SetScript("OnUpdate",function(_,dt)
+    if dragging then UpdateMouse() end
     elapsed=elapsed+dt
     if elapsed<0.17 then return end
     elapsed=0

@@ -2,9 +2,9 @@
 
 # SparkleButt 🐉
 
-### Seven surprisingly capable magical traveling companions.
+### Six surprisingly capable magical traveling companions.
 
-**Quest navigation · Seven companion looks · Live 3D wardrobe · SparkleRadar · Combat Panel · SparkleBag · SparkleWand · Custom waypoints · Snack Heart**
+**Quest navigation · Six companion looks · Live 3D wardrobe · SparkleRadar · Combat Panel · SparkleBag · SparkleWand · Custom waypoints · Snack Heart**
 
 *An accessibility-minded companion addon built for WoW Forever, powered by StarfallTrail navigation.*
 
@@ -16,7 +16,7 @@
 
 ## Meet your new co-pilot
 
-SparkleButt is a small animated magical companion that stays with your character, helps guide you along quest routes, and makes it easier to identify the creatures around you without clicking through every target. Choose from dragon whelps, a Wisp, or a Sprite Darter. Your companion even comes down for a snack.
+SparkleButt is a small animated magical companion that stays with your character, helps guide you along quest routes, and makes it easier to identify the creatures around you without clicking through every target. Choose from dragon whelps, or a Sprite Darter. Your companion even comes down for a snack.
 
 ### What your companion can do
 
@@ -36,7 +36,7 @@ SparkleButt is a small animated magical companion that stays with your character
 
 ### Meet the companion wardrobe
 
-**Seven appearances, one familiar companion system.** Open the full wardrobe with `/sb wardrobe`, where you can select a look and see a **live, front-facing 3D model preview** with a matching glow effect. Your selected look is saved for future sessions.
+**Six appearances, one familiar companion system.** Open the full wardrobe with `/sb wardrobe`, where you can select a look and see a **live, front-facing 3D model preview** with a matching glow effect. Your selected look is saved for future sessions.
 
 | Companion | Appearance and aura |
 |:---|:---|
@@ -45,12 +45,11 @@ SparkleButt is a small animated magical companion that stays with your character
 | 🔵 **Azure Whelp** | Blue dragon with a stronger, cool azure glow |
 | ⚫ **Dark Whelp** | Dark dragon with warm orange glow |
 | 🟤 **Bronze Whelp** | Bronze-colored dragon with light golden glow |
-| 🔹 **Wisp** | Bright magical spirit with **natural model illumination**; the model is especially luminous |
 | 🌸 **Sprite Darter** | Colorful faerie dragon with pink glow |
 
 The small **color-changing wardrobe button above Auto** cycles through these looks in that exact order and returns to Emerald after Sprite Darter. Its indicator colors are deliberately separate from the glow colors. The wardrobe preview is a helpful approximation; real-world lighting may differ from the preview window.
 
-**Wardrobe status:** All seven model choices and the 3D preview were tested visually in WoW Forever in v0.6.45. The Wisp remains much brighter than the other models due to its native illumination.
+**Wardrobe status:** All six model choices and the 3D preview were tested visually in WoW Forever in v0.6.45.
 
 > **Rare & elite alerts:** Special alerts are implemented, but the rare-spawn alert has not yet been verified in a live encounter.
 
@@ -59,7 +58,7 @@ The small **color-changing wardrobe button above Auto** cycles through these loo
 | Control | What it does |
 |:---|:---|
 | ❤️ **Snack Heart** | Above the wardrobe: click the hollow heart to feed your companion; it fills briefly during the animation |
-| 🌈 **Wardrobe** | Cycle all seven companion looks; button color shows your current selection. Use `/sb wardrobe` for the full 3D preview menu |
+| 🌈 **Wardrobe** | Cycle all six companion looks; button color shows your current selection. Use `/sb wardrobe` for the full 3D preview menu |
 | 🔵 **Auto** | Navigate automatically; return to Pet position at the destination |
 | 🟢 **Chase** | Follow the current navigation route |
 | 🟡 **Pet** | Stay next to your character |
@@ -122,7 +121,7 @@ Hover over a character or creature and SparkleButt can print its name, level (`L
 
 **Creatures:** Creature names are informational rather than clickable menu links. The native creature menu required a currently targeted creature in testing, so the experimental chat-menu feature was removed.
 
-Radar **does not** automatically scan the world for nearby rare spawns: it identifies units you actually mouse over.
+Radar checks visible unit tokens for rare spawns; it cannot detect unseen creatures. Detected rares trigger companion shimmer.
 
 ## Prerequisites
 
@@ -139,7 +138,7 @@ Install all three dependencies before using SparkleButt's quest navigation:
 3. Reload the game (`/reload`) and use the in-game selector or commands below. The **Snack Heart** sits above the wardrobe cycle button; the wardrobe button sits above **Auto**. The selector also includes the plum-purple **SparkleWand** toggle, the gray/dark-red **Panel** square, and the silver **SparkleBag** button. SparkleBag requires an open personal bank.
 
 ```text
-/sb wardrobe             Open the seven-companion 3D preview menu
+/sb wardrobe             Open the six-companion 3D preview menu
 /sb look azure           Select a look by name (e.g., emerald, crimson, azure)
 /sb auto                 Automatic navigation
 /sb chase                Follow the current route
@@ -170,7 +169,7 @@ Install all three dependencies before using SparkleButt's quest navigation:
 - **StarfallTrail is required.** Our integration allows navigation calculations to continue when its visible ground trail is turned off and supplies the custom-waypoint bridge.
 - **SparkleBag requires an open personal bank** and available bank capacity; it will not deposit item types absent from the bank at the start of the action.
 - **Treasure Nose is shelved:** no autonomous gathering-node tracking is claimed.
-- Earlier builds were field-tested for navigation, Radar, player interaction menus, full-name whispers, one-click SparkleBag deposits, all seven companion models, the wardrobe preview, the Snack Heart, and SparkleWand right-click attacks. v0.6.57 includes an in-progress Combat Panel with nameplate-first deduplication; complete in-game validation remains outstanding. Rare-spawn alerts also still need verification.
+- Earlier builds were field-tested for navigation, Radar, player interaction menus, full-name whispers, one-click SparkleBag deposits, all six companion models, the wardrobe preview, the Snack Heart, and SparkleWand right-click attacks. v0.6.57 includes an in-progress Combat Panel with nameplate-first deduplication; complete in-game validation remains outstanding. Rare-spawn alerts also still need verification.
 
 ## Credits & collaboration
 
@@ -183,3 +182,66 @@ Feedback, bug reports, and code review are welcome—especially from **PXPerfect
 ---
 
 <div align="center"><strong>Built for adventures, little discoveries, and the occasional snack. 💚</strong></div>
+
+## v0.6.76 test build
+- Six themed speech bubbles; existing snack dialogue retained and expanded. `/sb bubble on`, `off`, `test`, or `radar` (simulated shimmer).
+- Retired Wisp selections migrate to Crimson.
+- Rare portrait cards replaced by companion shimmer; detection, chat and sound retained.
+- Quest navigation unchanged. Clean external addon files required; no patches to dependencies.
+- Starfall Trail API integration thanks to Pixel Perfect Mike.
+- In-game validation pending. Shimmer uses existing SparkleButt glow assets; ABR source was unavailable.
+
+## v0.6.77 test build
+- Rare shimmer uses ABR native loot particle model 165434, smooth 0.35-second pulse, 8% expansion and 80% intensity; size adapted to companion. Texture fallback retained if loading fails. No ABR dependency.
+- Test: `/sb bubble radar`. Quest bridge and radar detection unchanged.
+
+### 0.6.79 - Party recovery awareness (test)
+Natural, class-colored local recovery dialogue; food and drink suggestions outside combat; combined party alerts and recovery acknowledgement. Party announcements are opt-in via `/sb mana party on`. Test commands (`/sb mana test`, `/sb mana test food`, `/sb mana test group`) never send party messages. `/sb mana off` disables recovery awareness; `/sb mana health off` disables food suggestions. Mana threshold inherits ABR when available; food threshold defaults to 55%. Quest navigation is unchanged. Live client chat permissions and aura detection require testing.
+
+### 0.6.80 - Mana alerts read ABR
+SparkleButt no longer measures mana. It reads ABR's existing low-mana alert (the blue party outline) and reacts with a themed speech bubble, plus an optional party chat line (`/sb mana party on`, out of combat only). ABR owns the threshold and on/off switch (`/abr mana`); ABR is not modified. If the client restricts the outline's value, SparkleButt shows a themed bubble that the game shows exactly when ABR's outline shows; party chat cannot be sent in that case. `/sb mana status` reports what was read for each party slot. The 0.6.79 food/health suggestions are removed.
+
+### 0.6.81 - Readable mana bubble
+Mana bubble text enlarged to 15 pt; bubble 220x52.
+
+### 0.6.82 - Native-style bubbles
+All SparkleButt speech bubbles use the game chat-bubble frame, fill and tail, lightly tinted by theme; theme-colored 15 pt text.
+
+### 0.6.83 - Ready to go
+After a low-mana alert, SparkleButt announces when that friend is topped off again (bubble, plus party chat if `/sb mana party on`), or "Everyone's topped off. Onward!" when the whole group has recovered. Ready level defaults to 95% (`/sb mana ready 50-100`). Low-mana still comes from ABR. When the client restricts mana values, a "ready to go" bubble appears for a friend who is drinking once they reach the ready level (needs a readable Drink buff; `/sb mana status` reports it). `/sb mana test ready` previews it.
+
+### 0.6.84 - Party chat
+Party chat is on by default (`/sb mana party off` to silence) and is sent the same way Questie sends its announcements. Messages no longer get dropped when the speech bubble is busy.
+
+### 0.6.85 - Scope cleanup
+Removed drink start/stop chat (out of scope). Mana reading no longer requires a readable power type. `/sb mana probe` reports which mana values the client lets addons read.
+
+### 0.6.86 - Original scope only
+Mana feature reduced to: ABR low-mana alert -> themed SparkleButt speech bubble + party chat notification (one friend, or a group line when several are low). Ready/recovery messages, mana reading, drink tracking and the probe are removed. `/sb mana status` shows, per party slot, whether ABR's alert is ON/off or hidden by the client.
+
+### 0.6.87 - Outline triggers chat
+ABR's blue outline is the only input: when it lights for a party member, SparkleButt's bubble shows and a party chat message is sent.
+
+### 0.6.88 - Speech to party
+When in a party, every line SparkleButt says in his bubble (snack, rare find, commentary, mana when readable) is also posted to party chat as "[SparkleButt] ...". Test commands never post. `/sb bubble party off` turns it off. The ABR-outline mana bubble cannot post: its visibility comes from ABR's outline, which the client hides from addon code.
+
+### 0.6.89 - Party chat removed
+All party chat posting removed. SparkleButt speaks only in his bubble (and local chat for mana). The mana bubble follows ABR's low-mana outline.
+
+### 0.6.90 - Radar faction
+SparkleRadar lines end with [Alliance] (blue) or [Horde] (red) for players and faction NPCs. Neutral units are unchanged.
+
+### 0.6.91 - Manual mode
+`/sb manual`, or click the Auto dot to flip Auto <-> Manual. Manual starts as Pet. Alt+click the world map (or `/sb waypoint MAPID X Y`) and SparkleButt flies to that waypoint, then stays in Pet mode beside you instead of moving on to the next quest. The next Alt+click sends him again. Auto is unchanged. The Auto dot tooltip shows which one is active.
+
+### 0.6.92 - Alt+click on map markers
+Alt+click now sets a waypoint even when clicking on a map marker (quest pins, flight points, town icons), not only on blank map.
+
+### 0.6.93 - Lead back to your corpse
+In Auto and Manual, after you release your spirit SparkleButt sets a waypoint on your corpse and leads your ghost back to it. While still dead on the ground he waits beside you as before. On resurrection the corpse waypoint is cleared: Auto returns to your quests; Manual restores the waypoint you had set before dying if he had not reached it, otherwise he stays beside you. Chase and Pet are unchanged.
+
+### 0.6.94 - Load fix
+Fixes "function has more than 60 upvalues" (0.6.93 failed to load). Manual/corpse-guide state now lives in one table and the corpse logic in its own functions; behavior is the same as 0.6.93.
+
+### 0.6.95 - Corpse guide removed
+The corpse guide from 0.6.93 is removed: when you die, SparkleButt waits beside you until you are alive again, as before. Manual mode, Alt+click on map markers and the 0.6.94 load fix are kept.

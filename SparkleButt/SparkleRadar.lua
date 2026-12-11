@@ -1,4 +1,4 @@
--- SparkleRadar v0.3.5: paired classification circles; quest circles preserved.
+-- SparkleRadar v0.4.2: live hostile creature health tooltip; quest circles preserved.
 -- Formerly standalone SparkleRadar v0.1.1; no protected tooltip access.
 local addon = CreateFrame("Frame")
 local enabled = true
@@ -207,6 +207,10 @@ local function inspectUnit()
   local displayName = isPlayer and playerChatLink(linkName, shownName, hex) or colorize(shownName, hex)
   local title, dots, alertColor = classificationDecor(classification)
   local output = displayName .. " - " .. levelText .. " " .. descriptor
+  -- Faction tag: Alliance (blue) or Horde (red); neutral units get none.
+  local faction = safe(UnitFactionGroup, "mouseover")
+  if faction == "Alliance" then output = output .. " " .. colorize("[Alliance]", "4A9EFF")
+  elseif faction == "Horde" then output = output .. " " .. colorize("[Horde]", "FF4A4A") end
   if title then
     output = dots .. " " .. colorize(title, alertColor) .. " " .. output
   end
@@ -218,22 +222,169 @@ local function inspectUnit()
   if dead then output = output .. " (dead)" end
   chat(output)
 end
+-- Only modify a verified, visible native mouseover unit tooltip.
+-- Reuse its own line on refresh; never rebuild or replace native threat text.
+local healthSuffix = "% Health"
+local healthStatus = "Not inspected yet"
+local function refreshHealthTooltip()
+  local tip = GameTooltip
+  if not tip or not safe(tip.IsShown, tip) then return end
+  healthStatus = "Checking visible tooltip"
+  local count = safe(tip.NumLines, tip)
+  if type(count) ~= "number" then healthStatus = "Tooltip lines unavailable"; return end
+  local hpLine
+  for i = 2, count do
+    local line = _G["GameTooltipTextLeft" .. i]
+    local value = line and safe(line.GetText, line)
+    if type(value) == "string" and (value == healthSuffix or value:match("^%d+%% Health$")) then
+      hpLine = line
+      break
+    end
+  end
+  local function clearHealth()
+    if hpLine then hpLine:SetText(healthSuffix); hpLine:Hide() end
+  end
+  if not enabled or not safe(UnitExists, "mouseover") then clearHealth(); return end
+  if type(tip.GetUnit) ~= "function" then healthStatus = "No tooltip unit API"; clearHealth(); return end
+  local ok, _, unit = pcall(tip.GetUnit, tip)
+  if not ok or (type(issecretvalue) == "function" and issecretvalue(unit))
+     or type(unit) ~= "string" then healthStatus = "Tooltip unit unavailable"; clearHealth(); return end
+  local guid = safe(UnitGUID, unit)
+  if type(guid) ~= "string" or guid ~= safe(UnitGUID, "mouseover") then
+    healthStatus = "Tooltip and mouseover GUID mismatch"; clearHealth(); return
+  end
+  -- Older clients can return nil, not false, for non-player units.
+  -- A creature/vehicle GUID independently verifies the unit type.
+  if not (guid:match("^Creature%-") or guid:match("^Vehicle%-"))
+     or not safe(UnitCanAttack, "player", unit) then
+    healthStatus = "Not an attackable creature"; clearHealth(); return
+  end
+  -- The live client probe confirmed a fractional result for mouseover.
+  local fraction = safe(UnitHealthPercent, "mouseover")
+  if type(fraction) ~= "number" or fraction ~= fraction or fraction < 0 or fraction > 1 then
+    healthStatus = "UnitHealthPercent unavailable or restricted"; clearHealth(); return
+  end
+  local percent = math.max(0, math.min(100, math.floor(fraction * 100 + 0.5)))
+  local r, g, b = 0.45, 0.9, 0.4
+  if percent <= 25 then r, g, b = 1, 0.3, 0.3
+  elseif percent <= 50 then r, g, b = 1, 0.82, 0.25 end
+  local label = percent .. healthSuffix
+  if hpLine then
+    if safe(hpLine.GetText, hpLine) ~= label then
+      hpLine:SetText(label)
+      hpLine:SetTextColor(r, g, b)
+    end
+    hpLine:Show()
+  else
+    tip:AddLine(label, r, g, b)
+    tip:Show()
+  end
+  healthStatus = "Displayed " .. label
+end
+
+-- Automatic rare discovery, using companion shimmer and map ping.
+local rareIDs = { [1720]=true, [3586]=true, [3872]=true, [4425]=true, [4842]=true, [5912]=true, [6228]=true, [6488]=true, [6489]=true, [6490]=true, [7354]=true, [8923]=true, [9217]=true, [9218]=true, [9219]=true, [9596]=true, [9718]=true, [10080]=true, [10081]=true, [10082]=true, [10376]=true, [10393]=true, [10509]=true, [10558]=true, [10809]=true, [11467]=true, [12237]=true, [247032]=true, [247412]=true, [250034]=true, [260468]=true, [261993]=true, [262716]=true, [264172]=true, [264177]=true, [269104]=true, [269111]=true, [269151]=true }
+local rarePlates, rareActive = {}, {}
+local rareElapsed = 0
+local function rareObserve(unit, found, now)
+  if type(unit) ~= "string" or not safe(UnitExists, unit) then return end
+  if safe(UnitIsPlayer, unit) or safe(UnitPlayerControlled, unit) then return end
+  local guid = safe(UnitGUID, unit)
+  if type(guid) ~= "string" or not guid:match("^Creature%-") then return end
+  local dead = safe(UnitIsDeadOrGhost, unit)
+  if dead == nil then dead = safe(UnitIsDead, unit) end
+  if dead ~= false then return end
+  local cls = safe(UnitClassification, unit)
+  local id = tonumber(guid:match("^Creature%-%d+%-%d+%-%d+%-%d+%-(%d+)%-"))
+  if cls ~= "rare" and cls ~= "rareelite" and not rareIDs[id] then return end
+  if found[guid] then return end
+  local name = safe(UnitName, unit)
+  if type(name) ~= "string" or name == "" then name = "Rare spawn" end
+  found[guid] = {unit=unit, name=name, cls=cls, at=now}
+end
+local function rareScan()
+  if not enabled then
+    rareActive = {}
+    if SparkleExpressionRare then SparkleExpressionRare(false,false) end
+    return
+  end
+  local now, found = clock(), {}
+  -- Seed already-visible nameplates on reload; events also supply unit tokens.
+  if C_NamePlate and C_NamePlate.GetNamePlates then
+    local plates = safe(C_NamePlate.GetNamePlates)
+    if type(plates) == "table" then
+      for _,plate in ipairs(plates) do
+        local unit = safe(function() return plate.namePlateUnitToken or plate.unitToken end)
+        rareObserve(unit, found, now)
+      end
+    end
+  end
+  for unit in pairs(rarePlates) do rareObserve(unit, found, now) end
+  -- A bounded token scan also covers clients that omit the frame token field.
+  for i=1,40 do rareObserve("nameplate"..i, found, now) end
+  rareObserve("target", found, now)
+  rareObserve("mouseover", found, now)
+  rareObserve("focus", found, now)
+  local raid = safe(IsInRaid)
+  for i=1,(raid and 40 or 4) do
+    rareObserve((raid and "raid" or "party")..i.."target", found, now)
+  end
+  local ordered, ping = {}, false
+  for guid, info in pairs(found) do
+    ordered[#ordered+1] = guid
+    if not rareActive[guid] then
+      ping = true
+      local title,dots,hex = classificationDecor(info.cls == "rareelite" and "rareelite" or "rare")
+      if not seen[guid] or now-seen[guid] >= announceWindow then
+        chat(dots .. " " .. colorize(title,hex) .. " " .. colorize(info.name,reactionColor(info.unit)))
+        seen[guid] = now
+      end
+    end
+  end
+  if ping and type(PlaySound)=="function" then
+    pcall(PlaySound, (SOUNDKIT and SOUNDKIT.MAP_PING) or 3175, "Master")
+  end
+  if SparkleExpressionRare then SparkleExpressionRare(#ordered>0,ping) end
+  rareActive=found
+end
+local function rareEvent(event, unit)
+  if event=="NAME_PLATE_UNIT_ADDED" and type(unit)=="string" then rarePlates[unit]=true
+  elseif event=="NAME_PLATE_UNIT_REMOVED" and type(unit)=="string" then rarePlates[unit]=nil
+  elseif event=="PLAYER_ENTERING_WORLD" then rarePlates={}; rareActive={} end
+  -- The periodic pass handles event ordering and delayed unit data.
+  rareElapsed=0.5
+end
+
+for _, event in ipairs({"NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "PLAYER_ENTERING_WORLD", "PLAYER_TARGET_CHANGED", "UNIT_TARGET"}) do
+  pcall(addon.RegisterEvent, addon, event)
+end
 addon:RegisterEvent("ADDON_LOADED")
 addon:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
 addon:SetScript("OnEvent", function(self, event, arg1)
   if event == "ADDON_LOADED" and arg1 == "SparkleButt" then
     if type(SparkleButtDB) ~= "table" then SparkleButtDB = {} end
     if SparkleButtDB.radarEnabled == false then enabled = false end
-    chat("integrated v0.3.5: paired rare/elite indicators active")
+    chat("integrated v0.4.2: companion rare shimmer, map ping and health tooltip active")
   elseif event == "UPDATE_MOUSEOVER_UNIT" then
     inspectUnit()
+  else
+    rareEvent(event, arg1)
   end
 end)
 addon:SetScript("OnUpdate", function(self, dt)
+  rareElapsed = rareElapsed + (dt or 0)
+  if rareElapsed >= 0.5 then
+    rareElapsed = 0
+    pcall(rareScan)
+  end
   elapsed = elapsed + (dt or 0)
   if elapsed < 0.15 then return end
   elapsed = 0
   inspectUnit()
+  -- Some clients restrict tooltip mutation or health values during combat.
+  -- Fail closed rather than interrupt the radar update loop.
+  local ok = pcall(refreshHealthTooltip)
+  if not ok then healthStatus = "Tooltip update rejected or failed" end
 end)
 
 local function RadarCommand(input)
@@ -242,14 +393,19 @@ local function RadarCommand(input)
     enabled = true
     if type(SparkleButtDB) ~= "table" then SparkleButtDB = {} end
     SparkleButtDB.radarEnabled = true
-    chat("ON. Hover over players and creatures; no targeting required.")
+    chat("ON. Automatic rare detection and mouseover details active.")
     if type(SparkleButtRefreshSelector)=="function" then SparkleButtRefreshSelector() end
   elseif cmd == "off" then
     enabled = false
+    pcall(rareScan)
     if type(SparkleButtDB) ~= "table" then SparkleButtDB = {} end
     SparkleButtDB.radarEnabled = false
     chat("OFF")
     if type(SparkleButtRefreshSelector)=="function" then SparkleButtRefreshSelector() end
+  elseif cmd == "healthprobe" then
+    local ok = pcall(refreshHealthTooltip)
+    if not ok then healthStatus = "Tooltip update rejected or failed" end
+    chat("Last health tooltip: " .. healthStatus)
   elseif cmd == "questprobe" then
     local guid = safe(UnitGUID, "mouseover")
     local yes, why = questTooltipEvidence(guid)
@@ -280,11 +436,12 @@ local function RadarCommand(input)
     chat("PROBE text=" .. ((type(name) == "string" and name ~= "" and name ~= "<secret>") and name or "unavailable/protected"))
   elseif cmd == "reset" then
     seen = {}
+    rareActive = {}
     lastIdentity = nil
     lastObjectText = nil
     chat("Radar history cleared.")
   elseif cmd == "status" or cmd == "help" then
-    chat((enabled and "ON" or "OFF") .. " - /sb radar on | off | reset | probe | questprobe; right-click a player name in chat for the native menu")
+    chat((enabled and "ON" or "OFF") .. " - /sb radar on | off | reset | probe | questprobe | healthprobe; right-click a player name in chat for the native menu")
   else
     chat("Unknown command; use /sb radar help")
   end

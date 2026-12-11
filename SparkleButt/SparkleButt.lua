@@ -1,5 +1,5 @@
--- SparkleButt v0.6.12 Treasure highlight test: arrival glow for Pet/Auto and varied snack personality.
--- Reads the route through an opt-in bridge; never inspects arrow artwork.
+-- SparkleButt v0.6.79: Warrior item range bands + public Starfall Trail API.
+-- Reads navigation only through Starfall Trail's documented public API.
 local ADDON = ...
 local MEDIA = "Interface\\AddOns\\SparkleButt\\Media\\"
 local WHELP_DISPLAY = 6291
@@ -19,8 +19,13 @@ local lateralVelocity=0
 local previousChaseX=nil
 local lastStatus="no frame"
 local autoAtDestination=false -- session state, never inferred from screen position
+-- Manual mode state lives in one table so the main update function stays under
+-- Lua's 60-upvalue limit. manualPending: Manual is heading to a player waypoint.
+local nav={manualPending=false}
 local autoRouteSeenFor=0 -- debounce reactivation after arrival
 local flightTransition=nil -- purely visual, never used as arrival detection
+local commentaryPet=false
+local commentaryReturning=false
 local corpseRun=false -- temporary visual-only suspension; never changes saved navigation mode
 local selector, modeButtons, distanceLabel, textButton, wardrobeButton, snackButton
 local UpdateTextUI
@@ -35,19 +40,19 @@ local snackLastLine={}
 local Say
 local snackLines={
     arrival={
-        eager={"Snack time! Sparklebutt is coming over!", "Sparklebutt swoops in for a treat!", "Sparklebutt heard the snack call!", "Sparklebutt flutters over, eyes bright."},
-        spoiled={"Sparklebutt arrives with professional snack expectations.", "Sparklebutt seems to know exactly who carries the treats.", "Sparklebutt circles back for just one more!"},
-        stuffed={"Sparklebutt drifts over with a suspiciously full belly.", "Sparklebutt comes over... but he's taking his time.", "Sparklebutt returns for another snack. Really?"},
+        eager={"Snack time! Sparklebutt is coming over!", "Sparklebutt swoops in for a treat!", "Sparklebutt heard the snack call!", "Sparklebutt flutters over, eyes bright.", "Did someone say snack? Sparklebutt is on his way!"},
+        spoiled={"Sparklebutt arrives with professional snack expectations.", "Sparklebutt seems to know exactly who carries the treats.", "Sparklebutt circles back for just one more!", "Sparklebutt approaches with the dignity of a dragon expecting room service."},
+        stuffed={"Sparklebutt drifts over with a suspiciously full belly.", "Sparklebutt comes over... but he's taking his time.", "Sparklebutt returns for another snack. Really?", "Sparklebutt is not hungry. Sparklebutt is merely curious."},
     },
     nibble={
-        eager={"Sparklebutt nibbles happily. Hearts everywhere!", "Sparklebutt chirps and munches with delight!", "A happy little dragon enjoys his snack."},
-        spoiled={"Sparklebutt seems very pleased with this arrangement.", "Sparklebutt acts like snacks are part of his contract.", "Sparklebutt crunches contentedly and waits for praise."},
-        stuffed={"Sparklebutt pats his tiny belly. Still room for a crumb!", "Critical snack saturation! Sparklebutt munches anyway.", "Sparklebutt may be getting spoiled beyond repair."},
+        eager={"Sparklebutt nibbles happily. Hearts everywhere!", "Sparklebutt chirps and munches with delight!", "A happy little dragon enjoys his snack.", "Sparklebutt gives a little wiggle of approval."},
+        spoiled={"Sparklebutt seems very pleased with this arrangement.", "Sparklebutt acts like snacks are part of his contract.", "Sparklebutt crunches contentedly and waits for praise.", "Sparklebutt accepts this tribute to his magnificence."},
+        stuffed={"Sparklebutt pats his tiny belly. Still room for a crumb!", "Critical snack saturation! Sparklebutt munches anyway.", "Sparklebutt may be getting spoiled beyond repair.", "Sparklebutt has discovered that snacks occupy a surprising amount of dragon."},
     },
     departure={
-        eager={"Snack accepted! Back to adventuring!", "Sparklebutt flutters back to guiding duty.", "Sparklebutt zips away, thoroughly delighted."},
-        spoiled={"Sparklebutt reluctantly returns to work.", "Sparklebutt flies off, already planning his next snack.", "Sparklebutt resumes guiding... probably."},
-        stuffed={"Sparklebutt suggests we complete a quest between snacks.", "Sparklebutt returns to duty, slightly rounder in spirit.", "The quest awaits! Sparklebutt takes a very full-bellied bow."},
+        eager={"Snack accepted! Back to adventuring!", "Sparklebutt flutters back to guiding duty.", "Sparklebutt zips away, thoroughly delighted.", "Sparklebutt is fueled up and ready for adventure!"},
+        spoiled={"Sparklebutt reluctantly returns to work.", "Sparklebutt flies off, already planning his next snack.", "Sparklebutt resumes guiding... probably.", "Sparklebutt declares the snack service acceptable. For now."},
+        stuffed={"Sparklebutt suggests we complete a quest between snacks.", "Sparklebutt returns to duty, slightly rounder in spirit.", "The quest awaits! Sparklebutt takes a very full-bellied bow.", "Sparklebutt insists the extra weight improves his flying stability."},
     }
 }
 local function SnackMood()
@@ -62,11 +67,57 @@ local function SnackSay(phase,mood)
     if #pool>1 and snackLastLine[phase]==pick then pick=pick%#pool+1 end
     snackLastLine[phase]=pick
     Say(pool[pick])
+    if SparkleExpressionSpeak then SparkleExpressionSpeak(pool[pick],"snack",phase=="arrival" and 2 or 4.5) end
 end
 local UpdateModeUI
 
 Say=function(msg)
     if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cff6cff70SparkleButt|r "..msg) end
+end
+
+-- Map-visible waypoint confirmation toast restored from the original custom
+-- waypoint bridge. The fullscreen world map can cover chat, so this appears
+-- above it without intercepting clicks.
+local waypointToast, waypointToastElapsed
+local function ShowWaypointToast(message,errorMessage)
+    if not waypointToast then
+        waypointToast=CreateFrame("Frame",nil,UIParent)
+        waypointToast:SetSize(475,52)
+        waypointToast:SetPoint("TOP",UIParent,"TOP",0,-105)
+        waypointToast:SetFrameStrata("TOOLTIP")
+        waypointToast:SetFrameLevel(100)
+        waypointToast:EnableMouse(false)
+
+        local bg=waypointToast:CreateTexture(nil,"BACKGROUND")
+        bg:SetAllPoints(waypointToast)
+        waypointToast.bg=bg
+
+        local text=waypointToast:CreateFontString(nil,"OVERLAY","GameFontNormalLarge")
+        text:SetPoint("CENTER",waypointToast,"CENTER",0,0)
+        text:SetWidth(455)
+        text:SetJustifyH("CENTER")
+        waypointToast.text=text
+
+        waypointToast:SetScript("OnUpdate",function(self,dt)
+            waypointToastElapsed=(waypointToastElapsed or 0)+dt
+            if waypointToastElapsed>=3.2 then
+                self:Hide()
+            elseif waypointToastElapsed>2.5 then
+                self:SetAlpha((3.2-waypointToastElapsed)/0.7)
+            end
+        end)
+    end
+
+    waypointToastElapsed=0
+    waypointToast:SetAlpha(1)
+    if errorMessage then
+        waypointToast.bg:SetColorTexture(0.22,0.065,0.045,0.90)
+        waypointToast.text:SetText("|cffffb39aSparkleButt:|r "..message)
+    else
+        waypointToast.bg:SetColorTexture(0.015,0.09,0.055,0.88)
+        waypointToast.text:SetText("|cff78ff94SparkleButt:|r "..message)
+    end
+    waypointToast:Show()
 end
 -- The client does not expose exact enemy distance on every map/client.
 -- Read exact yards only when the API validates them; otherwise report a
@@ -74,22 +125,191 @@ end
 local function SafeRange(func, ...)
     if type(func)~="function" then return nil end
     local ok,val=pcall(func,...)
-    if not ok or val==nil then return nil end
+    if not ok or (type(issecretvalue)=="function" and issecretvalue(val)) or val==nil then return nil end
     if type(val)=="boolean" then return val end
     if type(val)=="number" then return val~=0 end
     return nil
 end
+-- Warrior range probes use client spell metadata, never hardcoded yard caps.
+-- Action slots are optional fallbacks; no actions are executed.
+local warriorRangeNames={"Heroic Strike","Rend","Sunder Armor","Hamstring","Revenge",
+    "Shield Bash","Mocking Blow","Taunt","Charge","Intercept","Throw","Shoot",
+    "Shoot Bow","Shoot Gun","Shoot Crossbow"}
+local warriorRangeSet={}
+for _,name in ipairs(warriorRangeNames) do warriorRangeSet[name]=true end
+local warriorSlots, warriorSlotsAt={},-100
+local function RangeReadable(v)
+    return not (type(issecretvalue)=="function" and issecretvalue(v))
+end
+local function RangeNumber(v)
+    return RangeReadable(v) and type(v)=="number" and v==v and v>=0 and v<math.huge
+end
+local function RangeSpellInfo(id)
+    if C_Spell and type(C_Spell.GetSpellInfo)=="function" then
+        local ok,info=pcall(C_Spell.GetSpellInfo,id)
+        if ok and RangeReadable(info) and type(info)=="table"
+            and RangeReadable(info.name) and type(info.name)=="string"
+            and RangeNumber(info.minRange) and RangeNumber(info.maxRange) then
+            return info.name,info.minRange,info.maxRange,
+                RangeNumber(info.spellID) and info.spellID or nil
+        end
+    end
+    -- Modern/Classic legacy tuple: name, rank, icon, castTime, min, max, ID.
+    if type(GetSpellInfo)=="function" then
+        local ok,name,_,_,_,lo,hi,spellID=pcall(GetSpellInfo,id)
+        if ok and RangeReadable(name) and type(name)=="string"
+            and RangeNumber(lo) and RangeNumber(hi) then
+            return name,lo,hi,RangeNumber(spellID) and spellID or nil
+        end
+    end
+end
+local function RangeSpellKnown(id)
+    if not id then return nil end
+    local v
+    if C_SpellBook then
+        v=SafeRange(C_SpellBook.IsSpellKnown,id)
+        if v~=nil then return v end
+    end
+    v=SafeRange(IsPlayerSpell,id)
+    if v~=nil then return v end
+    return SafeRange(IsSpellKnown,id)
+end
+local function WarriorActionSlots()
+    if clock-warriorSlotsAt<1.5 then return warriorSlots end
+    warriorSlotsAt=clock
+    warriorSlots={}
+    local infoFn=GetActionInfo or (C_ActionBar and C_ActionBar.GetActionInfo)
+    if type(infoFn)~="function" then return warriorSlots end
+    -- Scan the standard slots at a low cadence; ignore macros/items.
+    for slot=1,180 do
+        local ok,kind,id=pcall(infoFn,slot)
+        if ok and RangeReadable(kind) and kind=="spell" and RangeNumber(id) then
+            local name,lo,hi,spellID=RangeSpellInfo(id)
+            if name and warriorRangeSet[name] then
+                local list=warriorSlots[name] or {}
+                list[#list+1]={slot=slot,lo=lo,hi=hi,id=spellID or id}
+                warriorSlots[name]=list
+            end
+        end
+    end
+    return warriorSlots
+end
+local function WarriorProbe(name,slots)
+    local _,lo,hi,id=RangeSpellInfo(name)
+    local v,source
+    if RangeSpellKnown(id)~=false then
+        if C_Spell then
+            if id then v=SafeRange(C_Spell.IsSpellInRange,id,"target") end
+            if v==nil then v=SafeRange(C_Spell.IsSpellInRange,name,"target") end
+        end
+        if v==nil then v=SafeRange(IsSpellInRange,name,"target") end
+        if v~=nil then source="spell" end
+    end
+    if v==nil then
+        for _,a in ipairs(slots[name] or {}) do
+            if C_ActionBar then v=SafeRange(C_ActionBar.IsActionInRange,a.slot,"target") end
+            if v==nil then v=SafeRange(IsActionInRange,a.slot,"target") end
+            if v~=nil then
+                lo,hi,source=a.lo,a.hi,"action "..a.slot
+                break
+            end
+        end
+    end
+    return v,lo,hi,source
+end
+local function IsWarrior()
+    if type(UnitClass)~="function" then return false end
+    local ok,_,token=pcall(UnitClass,"player")
+    return ok and RangeReadable(token) and token=="WARRIOR"
+end
+-- Only vanilla-era items. Read range information; never use an item.
+-- Candidate thresholds from public range-check implementations; the Forever
+-- client may return nil for any of these. Unknown is not out of range.
+local warriorItemBands={
+    {20,{10645,21519}}, -- Gnomish Death Ray, Mistletoe
+    {30,{17202,835,7734}}, -- Snowball, Large Rope Net, Six Demon Bag
+    {35,{18904}}, -- Zorbin's Ultra-Shrinker
+}
+local requestedRangeItems={}
+local function WarriorItemProbe(id)
+    if not C_Item then return nil end
+    if SafeRange(C_Item.IsItemDataCachedByID,id)==false then
+        if not requestedRangeItems[id] and type(C_Item.RequestLoadItemDataByID)=="function" then
+            requestedRangeItems[id]=true
+            pcall(C_Item.RequestLoadItemDataByID,id)
+        end
+        return nil
+    end
+    return SafeRange(C_Item.IsItemInRange,id,"target")
+end
+local function WarriorTargetRange(report)
+    local upper,lower,upperName,lowerName
+    local function bound(v,hi,name)
+        if v==true and (not upper or hi<upper) then upper,upperName=hi,name end
+        if v==false and (not lower or hi>lower) then lower,lowerName=hi,name end
+    end
+    for _,band in ipairs(warriorItemBands) do
+        local hi,ids=band[1],band[2]
+        local result,conflict,source
+        for _,id in ipairs(ids) do
+            local v=WarriorItemProbe(id)
+            if report then Say("Item "..id.." ["..hi.." yd]: "..tostring(v)) end
+            if v~=nil then
+                if result~=nil and result~=v then conflict=true end
+                result,source=v,"item "..id
+            end
+        end
+        if not conflict and result~=nil then bound(result,hi,source)
+        elseif conflict and report then Say("Ignoring conflicting item checks at "..hi.." yd") end
+    end
+    if lower and upper and lower>=upper then
+        if report then Say("Conflicting item thresholds; ignoring item bands") end
+        lower,upper,lowerName,upperName=nil,nil,nil,nil
+    end
+    local interact=SafeRange(CheckInteractDistance,"target",3)
+    local slots=WarriorActionSlots()
+    for _,name in ipairs(warriorRangeNames) do
+        local v,lo,hi,source=WarriorProbe(name,slots)
+        local valid=RangeNumber(lo) and RangeNumber(hi) and hi>0 and lo<=hi
+        if report then
+            Say(name..": "..tostring(v).." ["..tostring(lo).."-"..tostring(hi).."] "..(source or "unavailable")..(valid and "" or " (ignored: no numeric range)"))
+        end
+        -- Zero-range melee checks can claim true at any distance on Forever.
+        -- A positive ranged check may tighten an item band, but a failed
+        -- minimum-range check cannot establish an outer distance.
+        if valid and v==true and (not lower or hi>lower) and (not upper or lo<=upper) then
+            bound(true,hi,name)
+        end
+    end
+    -- Interact is an approximate near-range check, not proof of melee reach.
+    if interact==true and (not lower or lower<10) and (not upper or upper>=10) then
+        return "10 yd",.63,1,.64,"near interaction range"
+    end
+    if upper then
+        local r,g,b=1,.30,.30
+        if upper<=10 then r,g,b=.63,1,.64
+        elseif upper<=20 then r,g,b=.22,.78,.35
+        elseif upper<=30 then r,g,b=1,.84,.22
+        elseif upper<=40 then r,g,b=1,.52,.17 end
+        local label=string.format("%g yd",upper)
+        return label,r,g,b,upperName.." estimated range band"
+    end
+    if lower then return string.format("%g yd",lower),1,.30,.30,lowerName.." estimated outer range" end
+    return "? yd",.7,.7,.7,"no reliable warrior range data"
+end
+
 -- A range band is NOT an exact measurement. Only the validated distance
--- API may produce an integer; spell tests produce labelled limits.
+-- API supplies exact distance; fallback labels show the band threshold.
+-- Existing colors distinguish in-range bands from outer-range warnings.
 local function SampleTargetRange()
-    if not UnitExists or not UnitExists("target") or
-       (UnitIsDeadOrGhost and UnitIsDeadOrGhost("player")) or
-       not UnitCanAttack or not UnitCanAttack("player","target") then
+    if SafeRange(UnitExists,"target")~=true or
+       SafeRange(UnitIsDeadOrGhost,"player")==true or
+       SafeRange(UnitCanAttack,"player","target")~=true then
         return "",1,1,1,"no hostile target"
     end
     if type(UnitDistanceSquared)=="function" then
         local ok,squared,valid=pcall(UnitDistanceSquared,"target")
-        if ok and valid==true and type(squared)=="number" and squared>=0 then
+        if ok and RangeReadable(valid) and valid==true and RangeNumber(squared) then
             local yards=math.sqrt(squared)
             local r,g,b=1,0.30,0.30
             -- Only used on verified, numeric distances; NOT claimed spell caps.
@@ -100,6 +320,7 @@ local function SampleTargetRange()
             return string.format("%d yd",floor(yards+.5)),r,g,b,"exact API"
         end
     end
+    if IsWarrior() then return WarriorTargetRange(false) end
     local function SpellRange(name)
         if C_Spell and type(C_Spell.IsSpellInRange)=="function" then
             local v=SafeRange(C_Spell.IsSpellInRange,name,"target")
@@ -113,7 +334,7 @@ local function SampleTargetRange()
     if blast==true then return "20 yd",.22,.78,.35,"Fire Blast in" end
     local frost=SpellRange("Frostbolt")
     if frost==true then return "30 yd",1,.84,.22,"Frostbolt in" end
-    if frost==false then return "> 30 yd",1,.30,.30,"Frostbolt out" end
+    if frost==false then return "30 yd",1,.30,.30,"Frostbolt out" end
     return "? yd",.7,.7,.7,"range unavailable"
 end
 local function TargetDistanceText()
@@ -140,6 +361,7 @@ local function LogBand(force)
 end
 local function DebugDistance()
     local function describe(v)
+        if not RangeReadable(v) then return "<protected>" end
         if v==nil then return "nil" end
         if type(v)=="number" or type(v)=="boolean" or type(v)=="string" then return tostring(v) end
         return "("..type(v)..")"
@@ -162,6 +384,10 @@ local function DebugDistance()
         probe("C_Spell Frostbolt", C_Spell.IsSpellInRange,"Frostbolt","target")
     end
     probe("IsSpellInRange Frostbolt", IsSpellInRange,"Frostbolt","target")
+    if IsWarrior() then
+        warriorSlotsAt=-100
+        WarriorTargetRange(true)
+    end
 end
 local function RefreshDistanceLabel()
     if not distanceLabel or not db then return end
@@ -171,7 +397,7 @@ local function RefreshDistanceLabel()
     -- Target range belongs to the nearby companion, not to the navigation
     -- guide. Do not show the label in Chase or while in-flight to Pet.
     -- A corpse run also suspends navigation, but is not a range-display state.
-    if (db.chase or db.compass) or flightTransition or corpseRun then
+    if (db.chase or db.compass) or flightTransition or corpseRun or commentaryPet then
         distanceLabel:Hide(); return
     end
     local value,r,g,b=SampleTargetRange()
@@ -204,6 +430,9 @@ end
 local function InitDB()
     SparkleButtDB = SparkleButtDB or {}
     db = SparkleButtDB
+    if db.appearance=="wisp" or tonumber(db.displayID)==10045 then
+        db.appearance="crimson"; db.displayID=6290; db.appearanceTint={1,.11,.13}; db.mode="3d"
+    end
     for k,v in pairs(defaults) do if db[k]==nil then db[k]=v end end
     if not db.range067Initialized then db.textPosition="above"; db.range067Initialized=true end
     -- One-time migration: retired Compass mode becomes Chase.
@@ -214,26 +443,158 @@ local function InitDB()
     end
     -- Auto is opt-in. Existing saved Chase/Pet/Off selections are unchanged.
 end
--- Bridge is loaded in Starfall Trail's own namespace, with its private route API.
--- The bridge returns nil when there is no active ground route or the player arrived.
+-- Starfall Trail 1.3.0+ exposes a documented public API for companion addons.
+-- Keep the old local status strings so the rest of SparkleButt's state machine
+-- remains unchanged while no longer touching Starfall Trail private internals.
+local ROUTE_OWNER="SparkleButt"
+local mapWaypointHandlerInstalled=false
+
+local function GetStarfallAPI()
+    local api=StarfallTrailAPI
+    if not (api and tonumber(api.version) and api.version>=1) then return nil end
+    return api
+end
+
 local function ReadStarfall()
-    local bridge = StarfallTrailSparkleButtBridge
-    if not bridge or type(bridge.Read) ~= "function" then
-        return nil,"bridge missing"
+    local api=GetStarfallAPI()
+    if not api or type(api.GetDirection)~="function" then
+        return nil,"Starfall Trail 1.3.0+ API missing"
     end
-    local ok, angle, status = pcall(bridge.Read)
-    if not ok then return nil,"bridge error: "..tostring(angle) end
-    return angle,status or "no route"
+    local ok,angle,distance,arrived,onRoute=pcall(api.GetDirection)
+    if not ok then return nil,"direction API error: "..tostring(angle) end
+    if not angle then return nil,tostring(distance or "no destination") end
+    if arrived then return angle,"arrived" end
+    return angle,onRoute and "tracking trail" or "tracking direct"
 end
 
 local function ReadProjected()
-    local bridge=StarfallTrailSparkleButtBridge
-    if not bridge or type(bridge.ReadProjected)~="function" then
-        return nil,nil,nil,"projection bridge missing"
+    local api=GetStarfallAPI()
+    if not api or type(api.GetRoutePoint)~="function" then
+        return nil,nil,nil,"Starfall Trail 1.3.0+ projection API missing"
     end
-    local ok,x,y,depth,status=pcall(bridge.ReadProjected,db.ahead,db.lift)
-    if not ok then return nil,nil,nil,"projection error: "..tostring(x) end
-    return x,y,depth,status
+    local ok,x,y,depth=pcall(api.GetRoutePoint,db.ahead,db.lift)
+    if not ok then return nil,nil,nil,"projection API error: "..tostring(x) end
+    if not x then return nil,nil,nil,tostring(y or "no route") end
+    return x,y,depth,"tracking trail"
+end
+
+local function UpdateRouteRequest()
+    local api=GetStarfallAPI()
+    if api and type(api.RequestRoute)=="function" and db then
+        -- Auto must retain the route while waiting beside the player for the
+        -- next destination. Manual Chase also needs projection data.
+        api.RequestRoute(ROUTE_OWNER,db.enabled and (db.autoMode or db.chase) and not db.test)
+    end
+end
+
+local function ClearWaypoint()
+    local api=GetStarfallAPI()
+    if not api or type(api.ClearWaypoint)~="function" then
+        return false,"Starfall Trail 1.3.0+ waypoint API missing"
+    end
+    api.ClearWaypoint()
+    return true
+end
+
+local function SetWaypoint(mapID,x,y,label)
+    local api=GetStarfallAPI()
+    if not api or type(api.SetWaypoint)~="function" then
+        return false,"Starfall Trail 1.3.0+ waypoint API missing"
+    end
+    local ok,success,reason=pcall(api.SetWaypoint,mapID,x,y,label or "SparkleButt waypoint")
+    if not ok then return false,"waypoint API error: "..tostring(success) end
+    if not success then return false,tostring(reason or "unable to set waypoint") end
+
+    -- A fresh custom waypoint must wake Auto out of its previous arrived/Pet state.
+    -- StarfallTrail can initially expose a waypoint as direct guidance before a
+    -- projected route point is available, so let the main updater use the
+    -- directional fallback until projection becomes ready.
+    if db and db.enabled and db.autoMode then
+        if db.manualMode then nav.manualPending=true end
+        autoAtDestination=false
+        arrivalGlowHeld=false
+        autoRouteSeenFor=0
+        db.compass=true
+        db.chase=false
+        chaseTargetX=nil; chaseTargetY=nil; chaseX=nil; chaseY=nil
+        UpdateRouteRequest()
+    end
+    return true
+end
+
+-- One place that turns an Alt+click on the world map into a waypoint.
+local lastMapWaypointAt=0
+local function SetWaypointFromMap(map)
+    -- A marker that also passes the click to the map must not set it twice.
+    local now=GetTime()
+    if now-lastMapWaypointAt<0.25 then return true end
+    lastMapWaypointAt=now
+    local x,y=map:GetNormalizedCursorPosition()
+    local mapID=map:GetMapID()
+    if not (mapID and x and y) then
+        Say("Custom waypoint click detected, but map coordinates were unavailable.")
+        return false
+    end
+    local ok,reason=SetWaypoint(mapID,x,y,"SparkleButt waypoint")
+    if ok then
+        local message=string.format("Waypoint set! Map %d: %.1f, %.1f. Follow Sparklebutt!",mapID,x*100,y*100)
+        Say(message)
+        ShowWaypointToast(message,false)
+    else
+        local message="Custom waypoint failed: "..tostring(reason)
+        Say(message)
+        ShowWaypointToast(message,true)
+    end
+    return ok
+end
+
+-- Map markers (quest pins, flight points, town icons...) catch clicks before the
+-- map canvas sees them. Listen on those markers too, so Alt+click works on top
+-- of a marker exactly like on blank map.
+local hookedPins=setmetatable({},{__mode="k"})
+local function PinAltClick(pin,button)
+    if button~="LeftButton" or not IsAltKeyDown() or not WorldMapFrame then return end
+    SetWaypointFromMap(WorldMapFrame)
+end
+local function HookMapPins()
+    if not (WorldMapFrame and type(WorldMapFrame.EnumerateAllPins)=="function") then return end
+    for pin in WorldMapFrame:EnumerateAllPins() do
+        if not hookedPins[pin] and type(pin.HookScript)=="function" then
+            hookedPins[pin]=true
+            pin:HookScript("OnMouseUp",PinAltClick)
+        end
+    end
+end
+local pinWatcher=CreateFrame("Frame")
+local pinWatchElapsed=0
+pinWatcher:SetScript("OnUpdate",function(_,dt)
+    pinWatchElapsed=pinWatchElapsed+dt
+    if pinWatchElapsed<0.5 then return end
+    pinWatchElapsed=0
+    if WorldMapFrame and WorldMapFrame:IsShown() then HookMapPins() end
+end)
+
+local function InstallMapWaypointHandler()
+    if mapWaypointHandlerInstalled then return true end
+    if not (WorldMapFrame and type(WorldMapFrame.AddCanvasClickHandler)=="function") then return false end
+
+    WorldMapFrame:AddCanvasClickHandler(function(map,button)
+        if button~="LeftButton" or not IsAltKeyDown() then return false end
+        return SetWaypointFromMap(map)
+    end,10000)
+
+    mapWaypointHandlerInstalled=true
+    return true
+end
+
+local mapShowHookInstalled=false
+local function InstallMapShowWaypointHook()
+    if mapShowHookInstalled or not WorldMapFrame then return end
+    WorldMapFrame:HookScript("OnShow",function()
+        InstallMapWaypointHandler()
+        HookMapPins()
+    end)
+    mapShowHookInstalled=true
 end
 
 local function SetModel()
@@ -411,7 +772,13 @@ local function UpdateSnack(dt)
     return true
 end
 
+-- Camera-only visual scaling. Keep the holder and its anchors unchanged so
+-- navigation, pet flight, dialogue and screen-space coordinates are unaffected.
+
 local function Build()
+ -- Local math copies keep Build (and its update closures) well under Lua's 60-upvalue limit.
+ local sin,cos,exp,abs,min,max=math.sin,math.cos,math.exp,math.abs,math.min,math.max
+ local PI2=math.pi*2
     if holder then return end
     holder=CreateFrame("Frame","SparkleButtCompanion",UIParent)
     holder:SetSize(128,128)
@@ -477,12 +844,32 @@ local function Build()
     SetTextPosition(db.textPosition)
     SetModel()
     Move(0)
+    holder.zoomVisualScale=1
+    local function CameraVisualTarget(zoom)
+        if type(zoom)~="number" or zoom~=zoom or zoom<0 then return 1 end
+        return 1 + (max(0.30,min(1.80,12/(6+zoom))) - 1) * 0.5
+    end
+    function holder:UpdateCameraVisualScale(dt)
+        local target=1
+        if GetCameraZoom then
+            local ok,zoom=pcall(GetCameraZoom)
+            if ok then target=CameraVisualTarget(zoom) end
+        end
+        local nextScale=dt and (self.zoomVisualScale+(target-self.zoomVisualScale)*(1-exp(-12*dt))) or target
+        if abs(nextScale-target)<0.001 then nextScale=target end
+        if nextScale==self.zoomVisualScale then return end
+        self.zoomVisualScale=nextScale
+        sprite:SetSize(112*nextScale,112*nextScale)
+        model:SetSize(160*nextScale,160*nextScale)
+    end
+    holder:UpdateCameraVisualScale()
     -- Independent always-visible updater: hiding the dragon must not stop polling for new quests.
     driver=CreateFrame("Frame",nil,UIParent)
     driver:SetScript("OnUpdate",function(_,dt)
         local self=holder
         dt=min(dt,0.1)
         clock=clock+dt
+        self:UpdateCameraVisualScale(dt)
         if collecting and clock>=nextSampleAt then
             nextSampleAt=clock+0.5
             collected=collected+1
@@ -517,7 +904,7 @@ local function Build()
             if db and db.enabled then
                 if db.autoMode then
                     local angle,status=ReadStarfall()
-                    autoAtDestination=(status=="arrived" or not angle)
+                    autoAtDestination=(status=="arrived" or not angle) or (db.manualMode and not nav.manualPending)
                     db.chase=not autoAtDestination
                     db.compass=db.chase
                 end
@@ -528,6 +915,84 @@ local function Build()
                     local x,y=PetScreenPosition()
                     StartAutoFlight("pet",x,y)
                 end
+            end
+        end
+        -- Combat role uses the same screen-space flight easing as manual modes.
+        local talkPet=db and db.enabled and not dead and SparkleCommentaryIsActive and SparkleCommentaryIsActive()
+        if talkPet then
+            local px,py=PetScreenPosition()
+            if not commentaryPet then
+                commentaryPet=true; commentaryReturning=false
+                snack=nil; flightTransition=nil
+                chaseTargetX=nil; chaseTargetY=nil; chaseX=nil; chaseY=nil
+                if snackHearts then for _,t in ipairs(snackHearts) do t:SetAlpha(0) end end
+                if snackTreat then snackTreat:SetAlpha(0) end
+                for _,t in ipairs(burstSparks) do t:SetAlpha(0) end
+                StartAutoFlight("pet",px,py)
+            end
+            if flightTransition then
+                local t=flightTransition
+                t.x1,t.y1=px,py
+                t.elapsed=min(t.duration,t.elapsed+dt)
+                local p=t.elapsed/t.duration
+                local eased=p*p*(3-2*p)
+                MoveProjected(t.x0+(t.x1-t.x0)*eased,t.y0+(t.y1-t.y0)*eased)
+                if p>=1 then flightTransition=nil end
+            else
+                MoveProjected(px,py)
+            end
+            holder:SetAlpha(1); holder:Show()
+            if distanceLabel then distanceLabel:Hide() end
+            if model and model.SetFacing then
+                local diff=(math.pi-modelFacing+math.pi)%PI2-math.pi
+                modelFacing=modelFacing+diff*(1-exp(-db.faceEase*dt))
+                model:SetFacing(modelFacing)
+            end
+            local bob=5*sin(clock*2.2)
+            sprite:ClearAllPoints(); sprite:SetPoint("CENTER",holder,"CENTER",0,bob)
+            model:ClearAllPoints(); model:SetPoint("CENTER",holder,"CENTER",0,bob)
+            return
+        elseif commentaryPet then
+            commentaryPet=false
+            chaseTargetX=nil; chaseTargetY=nil; chaseX=nil; chaseY=nil
+            if not dead then
+                flightTransition=nil
+                commentaryReturning=db.enabled and db.compass
+                if db.enabled and not db.compass then
+                    local px,py=PetScreenPosition()
+                    StartAutoFlight("pet",px,py)
+                end
+            else commentaryReturning=false end
+        end
+        -- Wait for a real projection before flying back. Never snap to a
+        -- newly acquired route point after combat, even if it was absent initially.
+        if commentaryReturning then
+            if dead or not db.enabled or not db.compass then commentaryReturning=false
+            elseif db.chase and not db.test then
+                local px,py=ReadProjected()
+                if px and py then
+                    commentaryReturning=false
+                    StartAutoFlight("chase",px,py)
+                else
+                    local _,status=ReadStarfall()
+                    if db.autoMode and status=="arrived" then
+                        commentaryReturning=false
+                        -- Let the normal Auto state machine process arrival.
+                    else
+                        return
+                    end
+                end
+            else
+                -- Compass fallback has a screen-space destination of its own.
+                local angle=ReadStarfall()
+                if angle then
+                    if db.reverse then angle=-angle end
+                    local offscreen=UIParent:GetWidth()/2+180
+                    local want=cos(angle)>0 and max(-offscreen,min(offscreen,angle/1.35*offscreen)) or lastSide*offscreen
+                    bearingX=want
+                    commentaryReturning=false
+                    StartAutoFlight("compass",UIParent:GetWidth()/2+want+db.x,UIParent:GetHeight()+db.y-64*db.scale)
+                else return end
             end
         end
         -- Snack takes temporary priority over chase, auto transitions and
@@ -545,7 +1010,9 @@ local function Build()
             MoveProjected(t.x0+(t.x1-t.x0)*eased,t.y0+(t.y1-t.y0)*eased)
             if t.elapsed>=t.duration then
                 flightTransition=nil
-                if t.kind=="pet" then
+                if t.kind=="compass" then
+                    Move(bearingX+db.x)
+                elseif t.kind=="pet" then
                     Move(0) -- identical destination, restores Pet anchoring
                 else
                     chaseX,chaseY=t.x1,t.y1
@@ -582,7 +1049,7 @@ local function Build()
         -- Rotate the actual native 3D whelp; no texture swapping.
         -- Compass shares Chase's ability to fly offscreen. Its only constraint
         -- is a fixed Y position at the top of the HUD. Never dim Chase/Pet.
-        if holder and db and db.enabled and db.compass and not db.chase and not db.test then
+        if holder and db and db.enabled and db.compass and not db.chase and not db.test and not flightTransition then
             -- Bearing visibility wins over smoothing: NEVER show a compass
             -- dragon when the quest lies behind or outside the forward view.
             -- Position smoothing can still complete offscreen unnoticed.
@@ -624,9 +1091,7 @@ local function Build()
         local bob=5*sin(clock*2.2)
         sprite:ClearAllPoints(); sprite:SetPoint("CENTER",self,"CENTER",0,bob)
         model:ClearAllPoints(); model:SetPoint("CENTER",self,"CENTER",0,bob)
-        -- Wisps already have a very bright intrinsic model glow.
-        -- Suppress SparkleButt's additive aura and sparks for Wisps only.
-        local wardrobeGlowScale=(db.appearance=="wisp") and 0 or 1
+        local wardrobeGlowScale=1
         -- A modest boost for Crimson and Azure; all other models keep their current strength.
         local appearanceGlowBoost=(db.appearance=="azure") and 1.45 or ((db.appearance=="crimson") and 1.15 or 1)
         for i,t in ipairs(sparks) do
@@ -646,7 +1111,7 @@ local function Build()
             local azureBaseHalo=(db.appearance=="azure" and shown) and 0.32 or 0
             emeraldHalo:SetAlpha(db.burst and min(1,(azureBaseHalo+strength*0.72)*wardrobeGlowScale*appearanceGlowBoost) or 0)
             local sz=132+18*strength+7*sin(clock*3)
-            emeraldHalo:SetSize(sz,sz)
+            emeraldHalo:SetSize(sz*self.zoomVisualScale,sz*self.zoomVisualScale)
         end
         local tint=db.appearanceTint or {0.12,1,0.22}
         if emeraldHalo then emeraldHalo:SetVertexColor(tint[1],tint[2],tint[3]) end
@@ -681,7 +1146,31 @@ local function Build()
         -- Offscreen dragon, missing projection, and camera rotation are NOT arrivals.
         if db.autoMode and not db.test then
             local liveAngle, liveStatus=ReadStarfall()
+
+            -- Custom waypoints may begin as direct guidance. Keep SparkleButt
+            -- actively guiding with the bearing fallback, then switch back to
+            -- projected Chase automatically as soon as a route point exists.
+            if not autoAtDestination and liveAngle and liveStatus=="tracking direct" then
+                db.compass=true
+                db.chase=false
+                local px,py=ReadProjected()
+                if px and py then
+                    db.chase=true
+                    chaseTargetX=nil; chaseTargetY=nil; chaseX=nil; chaseY=nil
+                    StartAutoFlight("chase",px,py)
+                end
+            elseif not autoAtDestination and liveAngle and liveStatus=="tracking trail" and not db.chase then
+                db.compass=true
+                local px,py=ReadProjected()
+                if px and py then
+                    db.chase=true
+                    chaseTargetX=nil; chaseTargetY=nil; chaseX=nil; chaseY=nil
+                    StartAutoFlight("chase",px,py)
+                end
+            end
+
             if not autoAtDestination and liveStatus=="arrived" then
+                nav.manualPending=false
                 arrivalGlowHeld=true
                 autoAtDestination=true
                 autoRouteSeenFor=0
@@ -690,9 +1179,9 @@ local function Build()
                 local tx,ty=PetScreenPosition()
                 StartAutoFlight("pet",tx,ty)
             elseif autoAtDestination then
-                -- Wait for a stable, actual route before returning to Chase.
-                -- Brief route gaps and camera loss leave the whelp in Pet.
-                if liveAngle and liveStatus=="tracking trail" then
+                -- Wait for a stable destination before leaving Pet.
+                -- Direct guidance is valid even before terrain projection.
+                if liveAngle and (liveStatus=="tracking trail" or liveStatus=="tracking direct") and (not db.manualMode or nav.manualPending) then
                     autoRouteSeenFor=autoRouteSeenFor+step
                     if autoRouteSeenFor>=0.8 then
                         -- Wait until the projected route point really exists.
@@ -705,6 +1194,12 @@ local function Build()
                             db.chase=true; db.compass=true
                             chaseTargetX=nil; chaseTargetY=nil; chaseX=nil; chaseY=nil
                             StartAutoFlight("chase",px,py)
+                        elseif liveStatus=="tracking direct" then
+                            -- A valid direct destination can precede terrain projection.
+                            autoAtDestination=false
+                            arrivalGlowHeld=false
+                            autoRouteSeenFor=0
+                            db.compass=true; db.chase=false
                         end
                     end
                 else
@@ -817,7 +1312,7 @@ local function Build()
         end
         -- Time-based steering damping: smooth across different frame rates.
         bearingX=bearingX+(want-bearingX)*(1-exp(-db.smooth*step))
-        if not db.chase or db.test then Move(bearingX+db.x) end
+        if (not db.chase or db.test) and not flightTransition then Move(bearingX+db.x) end
         -- Begin glowing inside a roughly 45-degree cone and brighten to full
         -- intensity within 6 degrees. Behind the player never counts as aligned.
         local deviation=abs(angle)
@@ -851,10 +1346,13 @@ local buttonDefinitions = {
     { key="off",     label="Off",     rgb={0.94,0.24,0.26} },
     { key="wand",    label="SparkleWand: right-click wand attacks (click to toggle)", rgb={0.57,0.30,0.72} },
     { key="panel",   label="Panel: engaged enemy bars (dark red = ON; /sb panel to move)", rgb={0.48,0.10,0.14} },
+    { key="silence", label="SparkleSilence: click cycles OFF -> hide error text -> hide text + error sounds", rgb={0.20,0.72,0.82} },
     { key="bag",     label="SparkleBag: deposit inventory items already in your bank (requires open bank)", rgb={0.80,0.84,0.90} },
+    { key="commentary", label="Sparkle Commentary", rgb={1,1,1} },
 }
 local function CurrentMode()
     if not db or not db.enabled then return "off" end
+    if db.autoMode and db.manualMode then return "manual" end
     if db.autoMode then return "auto" end
     if db.chase then return "chase" end
     return "pet"
@@ -877,6 +1375,11 @@ local function ApplyMode(key)
     if holder and wasEnabled and holder:IsShown() then
         oldX,oldY=holder:GetCenter()
     end
+    if key=="commentary" then
+        if SparkleCommentaryToggle then SparkleCommentaryToggle() end
+        if UpdateModeUI then UpdateModeUI() end
+        return
+    end
     if key=="panel" then
         if type(SparkleButtPanelToggle)=="function" then SparkleButtPanelToggle()
         else Say("SparklePanel module unavailable. Check SparklePanel.lua.") end
@@ -886,6 +1389,12 @@ local function ApplyMode(key)
     if key=="wand" then
         if type(SparkleWandToggle)=="function" then SparkleWandToggle()
         else Say("SparkleWand module unavailable. Check SparkleWand.lua.") end
+        if UpdateModeUI then UpdateModeUI() end
+        return
+    end
+    if key=="silence" then
+        if type(SparkleSilenceToggle)=="function" then SparkleSilenceToggle()
+        else Say("SparkleSilence module unavailable. Check SparkleSilence.lua.") end
         if UpdateModeUI then UpdateModeUI() end
         return
     end
@@ -910,9 +1419,17 @@ local function ApplyMode(key)
     snack=nil
     if snackHearts then for _,t in ipairs(snackHearts) do t:SetAlpha(0) end end
     if snackTreat then snackTreat:SetAlpha(0) end
+    if key~="manual" then db.manualMode=false end
     if key=="off" then
         DisableRadarForOff()
         db.enabled=false; db.autoMode=false
+    elseif key=="manual" then
+        -- Start beside the player as Pet; Alt+click the world map to send him somewhere.
+        db.enabled=true; db.autoMode=true; db.manualMode=true; db.test=false
+        nav.manualPending=false
+        autoRouteSeenFor=0
+        autoAtDestination=true; arrivalGlowHeld=false
+        db.chase=false; db.compass=false
     elseif key=="auto" then
         db.enabled=true; db.autoMode=true; db.test=false
         autoRouteSeenFor=0
@@ -968,12 +1485,13 @@ local function ApplyMode(key)
             end
         end
     end
+    UpdateRouteRequest()
     if UpdateModeUI then UpdateModeUI() end
 end
 local function BuildSelector()
     if selector then return end
     selector=CreateFrame("Frame","SparkleButtModeSelector",UIParent)
-    selector:SetSize(20,225)
+    selector:SetSize(20,246)
     selector:SetFrameStrata("DIALOG")
     selector:SetClampedToScreen(true)
     selector:SetMovable(true)
@@ -1030,7 +1548,7 @@ local function BuildSelector()
         GameTooltip:Show()
     end)
     snackButton:SetScript("OnLeave",function() GameTooltip:Hide() end)
-    -- The top dot cycles: Emerald -> Crimson -> Azure -> Dark -> Bronze -> Wisp -> Sprite -> Emerald.
+    -- The top dot cycles: Emerald -> Crimson -> Azure -> Dark -> Bronze -> Sprite -> Emerald.
     wardrobeButton=CreateFrame("Button",nil,selector)
     wardrobeButton:SetSize(18,18)
     wardrobeButton:SetPoint("TOP",selector,"TOP",0,-7)
@@ -1073,11 +1591,23 @@ local function BuildSelector()
         button:SetScript("OnDragStop",function() SavePosition(selector) end)
         button:SetScript("OnClick",function(self)
             if self.didDrag then self.didDrag=false; return end
+            -- The Auto dot flips between Auto and Manual.
+            if def.key=="auto" then
+                local m=CurrentMode()
+                if m=="auto" then ApplyMode("manual");Say("Manual: Alt+click the world map to set a waypoint. I'll fly there, then wait beside you.");return
+                elseif m=="manual" then ApplyMode("auto");Say("Auto: following your quests.");return end
+            end
             ApplyMode(def.key)
         end)
         button:SetScript("OnEnter",function(self)
             GameTooltip:SetOwner(self,"ANCHOR_LEFT")
-            GameTooltip:SetText(def.label,1,1,1)
+            local text=def.label
+            if def.key=="commentary" then text="Sparkle Commentary: "..((SparkleCommentaryIsEnabled and SparkleCommentaryIsEnabled()) and "ON" or "OFF")
+            elseif def.key=="auto" then
+                local m=CurrentMode()
+                text=(m=="manual" and "Manual (click for Auto)") or (m=="auto" and "Auto (click for Manual)") or "Auto"
+            end
+            GameTooltip:SetText(text,1,1,1)
             GameTooltip:Show()
         end)
         button:SetScript("OnLeave",function() GameTooltip:Hide() end)
@@ -1085,12 +1615,35 @@ local function BuildSelector()
         local disc=button:CreateTexture(nil,"ARTWORK")
         disc:SetSize(9,9)
         disc:SetPoint("CENTER")
-        if def.key=="panel" then
+        if def.key=="commentary" then
+            disc:SetSize(18,18)
+            disc:SetTexture(MEDIA.."commentary_dragon.tga")
+        elseif def.key=="panel" then
             disc:SetColorTexture(0.24,0.24,0.24,0.9) -- empty gray square when OFF
         else
             disc:SetTexture("Interface\\AddOns\\SparkleButt\\Media\\mode_circle.tga")
         end
         button.disc=disc
+        if def.key=="silence" then
+            -- White ring appears only in SparkleSilence state 2 (text + error audio muted).
+            local ring=button:CreateTexture(nil,"BACKGROUND")
+            ring:SetSize(13,13)
+            ring:SetPoint("CENTER")
+            ring:SetTexture("Interface\\AddOns\\SparkleButt\\Media\\mode_circle.tga")
+            ring:SetVertexColor(1,1,1,1)
+            ring:Hide()
+            button.silenceRing=ring
+        end
+        if def.key=="auto" then
+            -- Grey ring (same style as Silence's ring) marks Manual.
+            local ring=button:CreateTexture(nil,"BACKGROUND")
+            ring:SetSize(13,13)
+            ring:SetPoint("CENTER")
+            ring:SetTexture("Interface\\AddOns\\SparkleButt\\Media\\mode_circle.tga")
+            ring:SetVertexColor(0.62,0.62,0.66,1)
+            ring:Hide()
+            button.manualRing=ring
+        end
         if def.key=="pet" then
             -- One half of the original circular texture; no extra assets.
             local half=button:CreateTexture(nil,"OVERLAY")
@@ -1145,8 +1698,12 @@ UpdateModeUI=function()
     local mode=CurrentMode()
     for i,def in ipairs(buttonDefinitions) do
         local b=modeButtons[i]
-        local active=(mode==def.key)
-        if def.key=="panel" then
+        local active=(mode==def.key) or (def.key=="auto" and mode=="manual")
+        if def.key=="commentary" then
+            local on=SparkleCommentaryIsEnabled and SparkleCommentaryIsEnabled()
+            b.disc:SetDesaturated(not on)
+            b.disc:SetVertexColor(1,1,1,on and 1 or 0.35)
+        elseif def.key=="panel" then
             local panelOn=type(SparkleButtPanelIsEnabled)=="function" and SparkleButtPanelIsEnabled()
             if panelOn then b.disc:SetColorTexture(0.48,0.10,0.14,1)
             else b.disc:SetColorTexture(0.24,0.24,0.24,0.9) end
@@ -1154,6 +1711,13 @@ UpdateModeUI=function()
             local wandOn=type(SparkleWandIsEnabled)=="function" and SparkleWandIsEnabled()
             if wandOn then b.disc:SetVertexColor(unpack(def.rgb))
             else b.disc:SetVertexColor(0.29,0.22,0.35,1) end
+        elseif def.key=="silence" then
+            local silenceState=type(SparkleSilenceGetState)=="function" and SparkleSilenceGetState() or 0
+            if silenceState>=1 then b.disc:SetVertexColor(unpack(def.rgb))
+            else b.disc:SetVertexColor(0.24,0.30,0.32,1) end
+            if b.silenceRing then
+                if silenceState>=2 then b.silenceRing:Show() else b.silenceRing:Hide() end
+            end
         elseif def.key=="bag" then
             -- Always silver: bank transfers are actions, never navigation modes.
             b.disc:SetVertexColor(unpack(def.rgb))
@@ -1176,6 +1740,7 @@ UpdateModeUI=function()
             b.petHalf:Show()
         else
             if b.petHalf then b.petHalf:Hide() end
+            if b.manualRing then b.manualRing:SetShown(mode=="manual") end
             if active then b.disc:SetVertexColor(unpack(def.rgb))
             else b.disc:SetVertexColor(0.27,0.31,0.36,1) end
         end
@@ -1207,22 +1772,32 @@ local events=CreateFrame("Frame")
 events:RegisterEvent("ADDON_LOADED")
 events:RegisterEvent("PLAYER_LOGIN")
 events:SetScript("OnEvent",function(_,event,name)
-    if event=="ADDON_LOADED" and name==ADDON then InitDB() end
+    if event=="ADDON_LOADED" then
+        if name==ADDON then InitDB() end
+        -- Blizzard_WorldMap is commonly loaded on demand after PLAYER_LOGIN.
+        -- Retry on addon loads so Alt+left-click waypoints work when the map
+        -- frame becomes available later in the session.
+        InstallMapWaypointHandler()
+        InstallMapShowWaypointHook()
+    end
     if event=="PLAYER_LOGIN" then
         if not db then InitDB() end
         if type(SparkleButtWardrobeSyncGlow)=="function" then SparkleButtWardrobeSyncGlow() end
         Build()
         BuildSelector()
+        InstallMapWaypointHandler()
+        InstallMapShowWaypointHook()
         -- Auto resumes in its saved mode; reconcile to live route on login.
         if db.autoMode then
             local a,st=ReadStarfall()
-            autoAtDestination=(st=="arrived" or not a)
+            autoAtDestination=(st=="arrived" or not a) or db.manualMode==true
             if st=="arrived" then arrivalGlowHeld=true end
             db.chase=not autoAtDestination; db.compass=db.chase
             autoRouteSeenFor=0
             if not db.chase then Move(0) end
         end
-        Say("v0.6.46 Snack Heart + SparkleWand TEST ready. Click the top dot to cycle, or /sb wardrobe for the menu.")
+        UpdateRouteRequest()
+        Say("v0.6.79 Warrior item range bands + public Starfall Trail API ready. Click the top dot to cycle, or /sb wardrobe for the menu.")
     end
 end)
 
@@ -1231,6 +1806,22 @@ SLASH_SPARKLEBUTT2="/sparklebutt"
 SlashCmdList.SPARKLEBUTT=function(input)
     if not db then InitDB() end
     local cmd,arg=(input or ""):lower():match("^(%S*)%s*(.-)%s*$")
+    if cmd=="mana" then
+        if SparkleManaCommand then SparkleManaCommand(arg) end
+        return
+    end
+    if cmd=="bubble" then
+        if SparkleExpressionCommand then SparkleExpressionCommand(arg) end
+        return
+    end
+    if cmd=="nameplates" then
+        if SparkleButtNameplatesOpen then SparkleButtNameplatesOpen() end
+        return
+    end
+    if cmd=="commentary" then
+        if SparkleCommentaryCommand then SparkleCommentaryCommand(arg) end
+        return
+    end
     if cmd=="wardrobe" or cmd=="looks" then
         if type(SparkleButtWardrobeOpen)=="function" then SparkleButtWardrobeOpen()
         else Say("Wardrobe module missing; check SparkleWardrobe.lua.") end
@@ -1239,6 +1830,12 @@ SlashCmdList.SPARKLEBUTT=function(input)
     if cmd=="look" then
         if type(SparkleButtWardrobeSelect)=="function" then SparkleButtWardrobeSelect(arg)
         else Say("Wardrobe module missing; check SparkleWardrobe.lua.") end
+        return
+    end
+    if cmd=="silence" then
+        if type(SparkleSilenceCommand)=="function" then SparkleSilenceCommand(arg)
+        else Say("SparkleSilence module missing; check SparkleSilence.lua.") end
+        if UpdateModeUI then UpdateModeUI() end
         return
     end
     if cmd=="panel" then
@@ -1289,32 +1886,40 @@ SlashCmdList.SPARKLEBUTT=function(input)
         return
     end
     if cmd=="on" then db.enabled=true
-    elseif cmd=="off" then DisableRadarForOff(); db.enabled=false; db.autoMode=false
+    elseif cmd=="off" then DisableRadarForOff(); db.enabled=false; db.autoMode=false; db.manualMode=false
     elseif cmd=="auto" then ApplyMode("auto"); return
+    elseif cmd=="manual" then
+        ApplyMode("manual")
+        Say("Manual: Alt+click the world map to set a waypoint. I'll fly there, then wait beside you.")
+        return
     elseif cmd=="3d" or cmd=="model" then db.mode="3d"; db.enabled=true
     elseif cmd=="2d" or cmd=="sprite" then db.mode="2d"; db.enabled=true
     elseif cmd=="compass" or cmd=="top" then
         -- Compatibility alias for old macros; Compass UI is retired.
-        db.chase=true; db.compass=true; db.enabled=true; db.autoMode=false; db.test=false
+        db.chase=true; db.compass=true; db.enabled=true; db.autoMode=false; db.manualMode=false; db.test=false
         Say("Compass retired; using Chase instead.")
-    elseif cmd=="chase" then db.chase=true; db.compass=true; db.enabled=true; db.autoMode=false; db.test=false
+    elseif cmd=="chase" then db.chase=true; db.compass=true; db.enabled=true; db.autoMode=false; db.manualMode=false; db.test=false
     elseif cmd=="clear" or cmd=="cancel" then
-        if SparkleButtWaypoint and SparkleButtWaypoint.Clear then
-            SparkleButtWaypoint.Clear()
-        else Say("Waypoint bridge not loaded; install the included Starfall patch.") end
+        local ok,err=ClearWaypoint()
+        if not ok then Say(err) end
         return
     elseif cmd=="waypoint" or cmd=="goto" then
-        if not (SparkleButtWaypoint and SparkleButtWaypoint.Set) then
-            Say("Waypoint bridge not loaded; install the included Starfall patch."); return
-        end
         local a,b,c = arg:match("^(%d+)%s+([%d%.]+)%s+([%d%.]+)$")
         if not a then Say("Usage: /sb waypoint MAPID X Y  (e.g. /sb waypoint 37 42.5 65.0)"); return end
         b,c=tonumber(b),tonumber(c)
         if not (b and c and b>=0 and b<=100 and c>=0 and c<=100) then
             Say("X and Y must be map percentages between 0 and 100."); return
         end
-        local ok,err=SparkleButtWaypoint.Set(tonumber(a),b/100,c/100)
-        if not ok then Say(err) end
+        local mapID=tonumber(a)
+        local ok,err=SetWaypoint(mapID,b/100,c/100,"SparkleButt waypoint")
+        if ok then
+            local message=string.format("Waypoint set! Map %d: %.1f, %.1f. Follow Sparklebutt!",mapID,b,c)
+            Say(message)
+            ShowWaypointToast(message,false)
+        else
+            Say(err)
+            ShowWaypointToast(tostring(err),true)
+        end
         return
     elseif cmd=="ahead" then
         local n=tonumber(arg); if not n then Say("Usage: /sb ahead 12 (2-45 yards)"); return end
@@ -1322,7 +1927,7 @@ SlashCmdList.SPARKLEBUTT=function(input)
     elseif cmd=="lift" then
         local n=tonumber(arg); if not n then Say("Usage: /sb lift 3 (0-12 yards)"); return end
         db.lift=max(0,min(12,n))
-    elseif cmd=="pet" or cmd=="center" then db.chase=false; db.compass=false; db.enabled=true; db.autoMode=false
+    elseif cmd=="pet" or cmd=="center" then db.chase=false; db.compass=false; db.enabled=true; db.autoMode=false; db.manualMode=false
     elseif cmd=="petside" then
         if arg~="left" and arg~="right" then Say("Usage: /sb petside left | right"); return end
         db.petSide=arg; db.chase=false; db.compass=false; db.enabled=true; db.autoMode=false
@@ -1387,17 +1992,18 @@ SlashCmdList.SPARKLEBUTT=function(input)
     elseif cmd=="status" then
         local angle,status=ReadStarfall()
         Say("pet side="..tostring(db.petSide).." target text="..tostring(db.textPosition).." arrival glow="..tostring(arrivalGlowHeld).." snacks="..tostring(snackCount))
-        Say("model="..db.mode.." navigation="..(not db.enabled and "off" or db.autoMode and (autoAtDestination and "auto:pet" or "auto:chase") or db.chase and "chase" or "pet").." chaseease="..tostring(db.chaseSmooth).." facing="..tostring(db.faceTurns).." state="..tostring(lastStatus).." heading="..(angle and string.format("%.1f",angle*180/math.pi) or "none"))
+        Say("model="..db.mode.." navigation="..(not db.enabled and "off" or db.autoMode and ((db.manualMode and "manual" or "auto")..(autoAtDestination and ":pet" or ":chase")) or db.chase and "chase" or "pet").." chaseease="..tostring(db.chaseSmooth).." facing="..tostring(db.faceTurns).." state="..tostring(lastStatus).." heading="..(angle and string.format("%.1f",angle*180/math.pi) or "none"))
         if model and model.GetDisplayInfo then Say("model display="..tostring(model:GetDisplayInfo())) end
         return
     else
         Say("Alt+left-click the world map to set a destination; /sb clear to cancel; /sb waypoint MAPID X Y manually.")
-        Say("/sb wardrobe | /sb look emerald|crimson|azure|dark|bronze|wisp|sprite")
-        Say("/sb panel (positioning) | /sb radar on|off|status|reset | /sb text [above/below/off] | snack | auto | chase | pet | petside left/right | status | off")
+        Say("/sb wardrobe | /sb look emerald|crimson|azure|dark|bronze|sprite")
+        Say("/sb panel (positioning) | /sb silence [off|text|sound|status] | /sb radar on|off|status|reset | /sb text [above/below/off] | snack | auto | manual | chase | pet | petside left/right | status | off")
         return
     end
     snack=nil
     Build(); SetModel()
+    UpdateRouteRequest()
     if UpdateModeUI then UpdateModeUI() end
     flightTransition=nil
     chaseTargetX=nil; chaseTargetY=nil; chaseX=nil; chaseY=nil
