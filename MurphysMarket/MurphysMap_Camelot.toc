@@ -1,0 +1,7 @@
+## Interface: 16001
+## Title: Murphy's Map
+## Notes: Observed world loot locations
+## Author: Murphy's Lab
+## Version: 0.0.9
+## SavedVariables: MurphysMapDB
+MurphysMap.lua
