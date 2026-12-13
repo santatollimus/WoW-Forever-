@@ -1,0 +1,40 @@
+ABR Alpha 6 / Interface 16001
+Replace ABR folder; keep SavedVariables. /reload then /abr edit.
+Alpha 6: Direct native SetFormattedText for health and resource values, including tooltip lines. Target castbar now precedes auras; existing saved target rows are migrated once. Auto-collapse enabled by default, toggle in editor or /abr collapse. In edit mode all target rows retain their stored geometry. Missing target-of-target and resource rows collapse outside combat; protected anchors are deferred during combat. Aura row collapses inactive castbar space where permitted. Smooth castbar timing and glow retained. Native frames retained; minimap untouched. Runtime unverified. If numerical formatting fails the label is blank and tooltip says Values unavailable. No bypass of client restrictions.
+
+Alpha 7
+- Secure targeting and mouseover unit attributes on HP, resource, name and identifier buttons; right-click togglemenu.
+- /abr wownatives: checked means request hide; uncheck and Reload UI to restore.
+- /abr wownatives restore: clear native hide preferences and reload out of combat. If in combat, reload manually afterward.
+- All natives enabled by default. Preset hides supported unit frames only. Raid opt-in, limited to ten members.
+- Native hiding is best-effort out of combat, without replacing Blizzard visibility drivers; protected frames may reappear in combat.
+- Action bars, chat, pet, boss, minimap remain untouched by new visibility controls.
+- No changes to cast timing, layout data or color picker.
+- Runtime testing required, especially mouseover macros and right-click menus.
+
+Alpha 8: Native buff, debuff, and weapon enchant switches; target/focus change events; alpha suppression plus deferred Hide outside combat. Native frame restoration requires reload. Some client layouts share aura containers; independent toggles may not be available.
+
+Alpha 9: secure target stack anchor, zero-max resource row suppression.
+If secure stacking is unavailable the top row is reserved. In-combat power-row movement remains deferred.
+
+Alpha 10: Target castbar inserts between target-of-target and target name outside combat, and collapses on cast end. In combat, secure unit positions are held; casts use the existing lower slot if the upper slot was not already open. If combat begins with the upper slot open, it remains reserved until combat ends. Editor retains original saved coordinates for the lower fallback; upper placement follows target name Y. Castbar X, size and styling remain configurable. SparkleButt untouched.
+
+ALPHA 11 - ACTION BAR REVOLUTION
+Interface 16001. Copy the entire ABR directory into Interface/AddOns.
+Keep SavedVariables. Back up Alpha 10 before testing.
+/abr action toggles Active Action Mode (enabled by default).
+/abr action settings opens bar and animation settings; also available in /abr edit.
+/abr edit reveals slots, allows dragging each bar by its title handle, and allows spell/item/macro assignment out of combat.
+Primary rows use current main action page, slots 61-72, and slots 49-60.
+Optional utility row uses slots 25-32, is off by default and has no automatic keybindings.
+Native visibility is opt-in: /abr wownatives, Hide entire native bottom UI. This also hides native pet/stance/menu/bag controls, so hide individual bars first if these are needed.
+Native bindings are overridden for the main and two additional bars only when their native categories are hidden; bindings and paging need in-game verification. Special vehicle/possess/override paging is experimental.
+/abr wownatives restore restores native visibility via reload; disable ABR if necessary.
+Default pulse: .35 seconds, 8% expansion, 80% glow intensity, smooth, icon and outline, combat only. No rotation. The actual uploaded SparkleButt archive has glow.tga rather than sparkle.tga; bundled as SparkleGlow.tga. No SparkleButt dependency.
+Known unavailable actions have their visuals hidden; unknown/restricted values remain visible and do not pulse. Protected invisible hitboxes/keybindings may still be active in combat. No automatic casting.
+Target castbar returns below resources and above auras. No minimap or SparkleButt modifications.
+Lua 5.4 parser and embedded snippets checked; no WoW runtime available. Test out of combat with native bars visible first.
+
+Alpha 12: animation type filters default to spells and spell macros only. Set per-action-slot overrides in /abr action settings. Items retain existing visibility and cooldown behavior. Utility spells can be excluded manually.
+
+Alpha 16: replaces action-button TGA particles with native PlayerModel FileDataID 165434, confirmed in WoW Forever by user probe. Model size default 300% of button, configurable 100-600%; intensity uses existing sparkleIntensity. Native emitter timing/color are not overridden. Preview in /abr action settings. Existing pulse, eligibility, drag, visibility, bindings isolation and native suppression unchanged. Native model scale/alpha and many simultaneous emitters require in-game verification. No fallback glow. Unit castbar Glow.tga retained.

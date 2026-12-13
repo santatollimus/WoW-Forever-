@@ -12,7 +12,9 @@ local groups={
   {'Aura preview','aurapreview'},{'Minimap','minimap'},
  }},
  {'Action bars',{
-  {'Action bar settings','action settings'},{'Action mode on/off','action'},
+  {'Action bar settings','action settings'},{'Equipment loadouts','equip'},
+  {'Action mode on/off','action'},{'Paging status','paging'},
+  {'Paging ON (reload)','paging on'},{'Paging OFF (reload)','paging off'},
   {'Custom bars ON (reload)','actiontest on'},{'Custom bars OFF (reload)','actiontest off'},
  }},
  {'WoW native UI',{
