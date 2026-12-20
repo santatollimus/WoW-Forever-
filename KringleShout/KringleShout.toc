@@ -1,0 +1,6 @@
+## Interface: 16001
+## Title: KringleShout
+## Notes: Demoralizing Shout and Battle Shout indicators
+## Version: 0.2.12
+## SavedVariablesPerCharacter: KringleShoutDB
+KringleShout.lua

@@ -38,3 +38,63 @@ Lua 5.4 parser and embedded snippets checked; no WoW runtime available. Test out
 Alpha 12: animation type filters default to spells and spell macros only. Set per-action-slot overrides in /abr action settings. Items retain existing visibility and cooldown behavior. Utility spells can be excluded manually.
 
 Alpha 16: replaces action-button TGA particles with native PlayerModel FileDataID 165434, confirmed in WoW Forever by user probe. Model size default 300% of button, configurable 100-600%; intensity uses existing sparkleIntensity. Native emitter timing/color are not overridden. Preview in /abr action settings. Existing pulse, eligibility, drag, visibility, bindings isolation and native suppression unchanged. Native model scale/alpha and many simultaneous emitters require in-game verification. No fallback glow. Unit castbar Glow.tga retained.
+
+Alpha 52 / Interface 16001 - learned dispel icons
+- Friendly party/raid and personal aura rows now use learned player dispel spell textures for removable harmful effects. Native AuraContainer uses a separate, complementary HARMFUL|RAID / HARMFUL|!RAID group pair when a supported spell is learned; ordinary debuffs and helpful auras retain their own textures. The split prioritizes removable effects and preserves the former per-group limit, so mixed harmful effects can occupy additional row space compared with alpha 51. Enemy target and focus rows remain unchanged.
+- Native CustomAsset overlay is separate from the original icon and keeps its tooltip, duration swipe, stack count, and existing type border/glow. If custom registration fails, the original icon remains underneath. The public fallback requires a public aura instance ID, a learned matching dispel, and the player-dispellable filter to pass.
+- Center indicator shares the spell resolver and uses player-dispellable filtering for its spell icon; existing tint selection is unchanged. Player spellbook only (not Felhunter, totems, items, self-only immunities, or offensive purges). Mapping: Curse (475/2782), Magic (988/527/4987), Poison (2893/8946/4987/1152/526), Disease (552/528/4987/1152/2870).
+- /abr dispelprobe prints selected spell IDs/textures and native setup diagnostics. /reload after learning a new dispel. No SavedVariables migration. Both TOCs are version 1.1.0-alpha.52.
+- Install by replacing the ABR folder, not the SavedVariables folder. Live Forever testing required, especially the native filter and CustomAsset behavior on restricted auras; local mocks are not client validation.
+
+Alpha 53 / Interface 16001 - native nameplate debuff countdowns
+- Suppress numeric cooldown overlays on native NamePlate.UnitFrame.AurasFrame.DebuffListFrame descendants using SetHideCountdownNumbers(true). Preserve stack counts, swipes, icons and tooltips. No global cooldown CVar changes.
+- Event-coalesced scan plus half-second retry for recycled/late aura buttons; forbidden objects skipped, inaccessible calls guarded. Applies to native nameplate debuff lists only. No SavedVariables migration. Both TOCs updated.
+- Live Forever validation required; restricted frames may reject the cosmetic change. Disable by removing NameplateAuras.lua from both TOCs and reloading.
+
+1.1.0-alpha.54: Migrated selective nameplates from SparkleButt; hide selected native UnitFrame.name; independent ABR settings and /abr nameplates.
+
+1.1.0-alpha.55: Experimental taxi quest overlay and /abr flightmap probe. Unique zone matching only; no flight automation.
+
+1.1.0-alpha.70: Added independent selected enemy health-bar toggle in Selective Nameplates (default ON, preserves existing settings). When OFF, selected native plate visuals use zero opacity like names-only unselected enemies; world names and native selection circles are untouched, and the separate selected debuff row remains configurable. /abr nameplates bar [on/off]; added Nameplates to Toolbox.
+
+1.1.0-alpha.71: Highlight existing selected native name FontString when health bar is off. Thick outline, optional native shadow accent; parent-alpha independence applies only to selected name, restored on target change, toggle, or disable. Native world names remain untouched. Existing bar and aura settings unchanged. In-game test required for native name visibility, placement, and possible duplicate world name.
+
+1.1.0-alpha.72: Optional selected-name breathing glow (default ON in names-only outline mode). Reuses FlightGlow.tga and its 1.1s up/down alpha cycle, gold behind-name halo and pulsing native glyph shadow; text alpha remains steady. Stops on target change, bar mode, outline off or feature disable. No world name or other plate styling changes.
+
+1.1.0-alpha.73: Selected-name breathing glow and pulsing native shadow turn red in combat (PLAYER_REGEN_DISABLED) and return to gold afterwards (PLAYER_REGEN_ENABLED). Color-only change: the 1.1s up/down animation is never restarted. Name text color and opacity, settings, and all other modules unchanged. In-game test required.
+
+1.1.0-alpha.74: Selected-name glow now follows the letters: the oval FlightGlow.tga halo is replaced by soft tinted copies of the name behind the native text. Same gold/red combat colors, 1.1s inhale/exhale, and toggle. Native text color and opacity, settings, and all other modules (including the flight map glow) unchanged. In-game test required.
+
+1.1.0-alpha.75: The selected name's letters now breathe in color (native to gold, or native to red in combat) instead of having a glow behind them. Removed the tinted copies and the shadow accent; the native shadow is no longer changed. 1.1s inhale/exhale and the existing toggle kept. Native text color is restored on target change, bar mode, outline off, pulse off or disable. In-game test required.
+
+1.1.0-alpha.76: The selected name (bar off) is shown in full instead of being shortened with "..." to the health bar width. Its native anchors and width are restored on target change, bar mode, outline off or disable; if they cannot be read, the name is left as it was. Other names, settings and modules unchanged. In-game test required.
+
+1.1.0-alpha.77: Replaces the alpha.76 full-name method, which Forever blocks ("Can't measure restricted regions" on FontString:GetPoint). The selected name (bar off) is now drawn in full by an ABR label centered on the native name; the native name is faded out and its anchors, width, font and color are not touched. Falls back to the alpha.75 behavior if the label is rejected. Gold/red color breathing and settings unchanged. In-game test required.
+
+1.1.0-alpha.78: In combat the selected name stays red for the whole breath (deep to bright red) instead of fading back to its native white. Out of combat it still breathes native to gold. Timing, full-length name and settings unchanged.
+
+1.1.0-alpha.79: Other enemies can show plain names (native color, thin outline, no breathing) while their bars stay hidden. The Show Enemy Nameplates key (default V) toggles them while Selective Nameplates is enabled, including in combat; new panel checkbox and showOtherNames setting (default ON). Other enemies opacity above 0 uses the native plate instead. Selected-name behavior and existing settings unchanged. In-game test required.
+
+1.1.0-alpha.80: Other enemy names use the game's reaction colors (hostile red, neutral yellow, gray when tapped by others) instead of white, updating as the reaction changes. Selected-name behavior and settings unchanged. In-game test required.
+
+1.1.0-alpha.81: Out of combat the selected name breathes yellow to red instead of white to gold. In combat it is still deep to bright red. Timing, other enemy names and settings unchanged.
+
+1.1.0-alpha.82: The selected name is gray (gentle gray breathing, steady gray with the pulse off) when another player has tagged the target, in or out of combat. Other tagged enemies were already gray. Untagged colors, timing and settings unchanged. In-game test required.
+
+1.1.0-alpha.83: Creatures too low level to give experience (UnitIsTrivial) have white names: steady for other enemies, gentle white breathing for the selected target, in or out of combat. Tagged gray takes priority. Enemy players are excluded. Other colors, timing and settings unchanged. Not testable in game before level 6; in-game test required.
+
+1.1.0-alpha.84: Rebuilt the combat meter as a "Details" button in the Combat Log filter bar. Click it to see the meter in the same window; click any filter (or Details again) to return to the log. Reads the game's C_DamageMeter instead of the Details addon, so it can show live values during combat. Damage, healing and damage taken, current or overall, with per-second values; percentages and chat reports are available once values are public. The selected log filter is never changed. Replaces the separate "Combat Details" chat tab; added to the Toolbox; /abrcombat opens it. New ABRDB.combatDetails settings only. In-game test required.
+
+1.1.0-alpha.85: Murphy's Bunchies. Two smart secure buttons on the outer end of the campfire belt: Bunchies (food, health) and Sippies (drinks, mana). Each holds the best usable item in the bags: ordinary supplies before crafting ingredients before buff food, then strongest, conjured on ties, smallest stack. Items are recognised from the client's item class, use spell and tooltip text, not an item list; alcohol is skipped. Refreshes on bag and level changes; protected changes wait for combat to end; nothing is used without a click. /abrbunchies prints what was detected. The six camping slots, their saved contents, dragging and all settings are unchanged; no new saved data. In-game test required.
+
+1.1.0-alpha.86: Renamed Bunchies to Munchies throughout (Murphy's Munchies, the food button, Munchies.lua, and /abrmunchies, which replaces /abrbunchies). Sippies and all behavior unchanged. No saved data was involved.
+
+1.1.0-alpha.87: Spells and mouseover macros bound to the middle mouse button or mouse buttons 4 and 5 now work while hovering ABR unit frames (party, raid, player, target). Each secure unit button passes those three buttons through with SetPassThroughButtons, set once outside combat; frames created or reloaded in combat get it when combat ends. Left-click targeting, right-click menus, bindings, macros and settings unchanged. Aura icons still block clicks on purpose, as no party member is the mouseover there. /abrclicks reports the status. In-game test required.
+
+1.1.0-alpha.88: Tune-up. Aura, cast, target and connection events from every nearby unit each redrew all ABR frames; they now share one redraw on the next frame. Looks, settings and behavior unchanged. Removed the unused leftover Bunchies.lua. In-game test required.
+
+1.1.0-alpha.89: Health potion and mana potion buttons on the campfire belt, directly left of Munchies and Sippies. Each holds the strongest usable potion in the bags and works in combat; once the last one is drunk in combat the button refills after combat. Shows count and cooldown. Nothing is used without a click. /abrmunchies lists potions too. Camping slots, Munchies, Sippies and settings unchanged; no new saved data. In-game test required.
+
+1.1.0-alpha.90: No countdown numbers over the cooldown radial on the campfire belt (camping slots, potions, Munchies, Sippies). Stack counts stay. In-game test required.
+
+1.1.0-alpha.91: Enemy names sit above heads by default. If the game's nameplateOtherAtBase setting was left at the feet (HealthRing did this), ABR sets it back to 0 once per login, out of combat, while its nameplate feature is on. Left alone while HealthRing is loaded and using its feet option. In-game test required.

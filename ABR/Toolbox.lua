@@ -9,7 +9,7 @@ local groups={
   {'Edit layout','edit'},{'Lock layout','lock'},
   {'Unit text','text'},{'Mana alert','mana'},
   {'Auto-collapse','collapse'},{'Raid preview','raidpreview'},
-  {'Aura preview','aurapreview'},{'Minimap','minimap'},
+  {'Aura preview','aurapreview'},{'Minimap','minimap'},{"Murphy's Campsite",'camp'},
  }},
  {'Action bars',{
   {'Action bar settings','action settings'},{'Equipment loadouts','equip'},
@@ -19,7 +19,8 @@ local groups={
  }},
  {'WoW native UI',{
   {'WoW natives','wownatives'},{'Restore natives (reload)','wownatives restore'},
-  {'Native layout','native'},
+  {'Native layout','native'},{'Nameplates','nameplates'},
+  {'Combat details',function() if A.combatDetails then A.combatDetails() end end},
  }},
  {'Diagnostics',{
   {'Cast probe','castprobe'},{'Aura probe','auraprobe'},

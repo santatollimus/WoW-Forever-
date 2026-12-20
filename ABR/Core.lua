@@ -260,6 +260,74 @@ local function unit(group)
  if i<=5 then return 'party'..(i-1) end
  return 'raid'..i
 end
+-- Resolve actual learned friendly dispels once per UI session. Only the
+-- player's spellbook is used; pet spells and offensive purges are excluded.
+local dispelFilter='HARMFUL|RAID_PLAYER_DISPELLABLE'
+local playerDispelFilter='HARMFUL|RAID'
+local removalSpells={
+ Magic={988,527,4987},             -- Priest Dispel Magic; Paladin Cleanse
+ Curse={475,2782},                -- Mage Remove Lesser Curse; Druid Remove Curse
+ Poison={2893,8946,4987,1152,526}, -- Druid Abolish/Cure Poison; Paladin; Shaman
+ Disease={552,528,4987,1152,2870}, -- Priest Abolish/Cure Disease; Paladin; Shaman
+}
+local removalAssets,removalIDs
+local function learnedRemovalAssets()
+ if removalAssets then return removalAssets end
+ local assets,ids={},{}
+ local bank=Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player
+ for kind,spells in pairs(removalSpells) do
+  for _,spell in ipairs(spells) do
+   local known=A.safe(C_SpellBook and C_SpellBook.IsSpellKnown,spell,bank)
+   if not A.public(known) or known~=true then known=A.safe(C_SpellBook and C_SpellBook.IsSpellKnownOrInSpellBook,spell,bank,false) end
+   if not A.public(known) or known~=true then known=A.safe(IsPlayerSpell,spell) end
+   if not A.public(known) or known~=true then known=A.safe(IsSpellKnown,spell) end
+   if not A.public(known) or known~=true then
+    local slot,foundBank=A.safe(C_SpellBook and C_SpellBook.FindSpellBookSlotForSpell,spell,false,false,false,false)
+    if A.public(slot) and A.public(foundBank) and type(slot)=='number' and bank~=nil and foundBank==bank then known=true end
+   end
+   if A.public(known) and known==true then
+    local icon=A.safe(C_Spell and C_Spell.GetSpellTexture,spell)
+    if not A.public(icon) or type(icon)~='number' then icon=A.safe(GetSpellTexture,spell) end
+    if A.public(icon) and type(icon)=='number' and icon>0 then
+     assets[kind]={asset=icon,useAtlasSize=false,texCoords={left=.08,right=.92,top=.08,bottom=.92}}
+     ids[kind]=spell;break
+    end
+   end
+  end
+ end
+ removalAssets,removalIDs=assets,ids
+ return assets
+end
+local function friendlyDispelRow(d)
+ return d.group=='player' or d.group:match('^P%d+$')~=nil
+end
+-- Native CustomAsset selection never reads aura fields. The original icon
+-- remains below this separate texture, including when no mapping exists.
+local function registerRemovalIcon(b,tex,assets)
+ if not tex then return false,'Missing removal texture' end
+ tex:Hide()
+ if not next(assets) then return true end
+ local ok,err=pcall(function()
+  local styles=Enum and Enum.CustomAuraButtonDispelTypeTextureStyle
+  assert(styles and styles.CustomAsset and b.AddDispelTypeTexture,'Native CustomAsset unavailable')
+  local colors={}
+  for kind in pairs(assets) do colors[kind]={r=1,g=1,b=1} end
+  b:AddDispelTypeTexture(tex,{showWhenHarmful=true,showWhenHelpful=false,showWithoutDispelType=false,style=styles.CustomAsset,customDispelAssetMap=assets,customDispelColorMap=colors})
+ end)
+ if not ok then tex:Hide() end
+ return ok,err
+end
+local function fallbackRemovalTexture(d,u,filter,a)
+ if not friendlyDispelRow(d) or filter~='HARMFUL' or not A.public(a) or type(a)~='table' then return end
+ local typ=A.safe(function() return a.dispelName end)
+ if not A.public(typ) or type(typ)~='string' then return end
+ local asset=learnedRemovalAssets()[typ]
+ if not asset then return end
+ local instance=A.safe(function() return a.auraInstanceID end)
+ if not A.public(instance) or type(instance)~='number' then return end
+ local filtered=A.safe(C_UnitAuras and C_UnitAuras.IsAuraFilteredOutByInstanceID,u,instance,playerDispelFilter)
+ if A.public(filtered) and filtered==false then return asset.asset end
+end
 -- Native aura groups render secret auras without exposing their records to ABR.
 function A.nativeLayoutFor(f,d)
  local c=f.nativeAura
@@ -268,6 +336,7 @@ function A.nativeLayoutFor(f,d)
  c:SetFlowLayoutMaximumLineSize(math.max(1,d.w*A.scale())+.01)
  local harmful=copy(layout);harmful.elementWidth=size*1.25;harmful.elementHeight=size*1.25
  c:SetAuraGroupLayout('harmful',harmful);c:SetAuraGroupLayout('helpful',layout)
+ if f.nativeRemovalGroup then c:SetAuraGroupLayout('removable',harmful) end
 end
 local function initNativeAura(f,d)
  local c
@@ -279,10 +348,15 @@ local function initNativeAura(f,d)
   c:SetFlowLayoutGrowthDirection(flow.Right,flow.Down);c:EnableMouse(false)
   local size=((d.group=='target' or d.group=='player') and 32 or math.max(14,math.min(d.h*A.scaleY(),d.w*A.scale()/ #f.icons)))
   c:SetFlowLayoutMaximumLineSize(math.max(1,d.w*A.scale())+.01)
-  local function initialize(b)
+  local assets=friendlyDispelRow(d) and learnedRemovalAssets() or {}
+  local function initialize(b,removable)
    f.nativeCreated=(f.nativeCreated or 0)+1
    local ok,err=pcall(function()
    b:SetIcon(b.Icon)
+   if removable then
+    local registered,why=registerRemovalIcon(b,b.RemovalIcon,assets)
+    if not registered then f.nativeIconSetupError=tostring(why) end
+   end
    b:SetDurationCooldown(b.Cooldown)
    if b.Cooldown.SetHideCountdownNumbers then b.Cooldown:SetHideCountdownNumbers(true) end
    -- Register native stack text without inspecting restricted aura records.
@@ -324,9 +398,15 @@ local function initNativeAura(f,d)
    if ok then f.nativeInitialized=(f.nativeInitialized or 0)+1 else f.nativeCallbackError=tostring(err) end
   end
   local limit=math.floor(#f.icons/2)
-  local function options(harmful) local z=harmful and size*1.25 or size;return {maxFrameCount=limit,templateNames={(d.group=='target' or d.group=='player') and 'ABRNativeTargetAuraTemplate' or 'ABRNativeAuraTemplate'},initializeFrame=initialize,layout={elementWidth=z,elementHeight=z,elementSpacing=3,lineSpacing=14}} end
-  c:AddAuraGroup('harmful','HARMFUL',options(true));f.nativeHarmful=true;c:AddAuraGroup('helpful','HELPFUL',options(false));f.nativeHelpful=true
-  if c.SetAuraGroupMaxFrameCount then c:SetAuraGroupMaxFrameCount('harmful',limit);c:SetAuraGroupMaxFrameCount('helpful',limit) end
+  local function options(harmful,removable) local z=harmful and size*1.25 or size;return {maxFrameCount=limit,templateNames={(d.group=='target' or d.group=='player') and 'ABRNativeTargetAuraTemplate' or 'ABRNativeAuraTemplate'},initializeFrame=function(b) initialize(b,removable) end,layout={elementWidth=z,elementHeight=z,elementSpacing=3,lineSpacing=14}} end
+  -- Native complementary filters select only effects the player can dispel.
+  -- Keep the original harmful icon underneath and preserve the aura tooltip.
+  if next(assets) then
+   c:AddAuraGroup('removable',playerDispelFilter,options(true,true));f.nativeRemovalGroup=true
+   c:AddAuraGroup('harmful','HARMFUL|!RAID',options(true,false))
+  else c:AddAuraGroup('harmful','HARMFUL',options(true,false)) end
+  f.nativeHarmful=true;c:AddAuraGroup('helpful','HELPFUL',options(false,false));f.nativeHelpful=true
+  if c.SetAuraGroupMaxFrameCount then c:SetAuraGroupMaxFrameCount('harmful',limit);c:SetAuraGroupMaxFrameCount('helpful',limit);if f.nativeRemovalGroup then c:SetAuraGroupMaxFrameCount('removable',limit) end end
   c:SetUnit(unit(d.group));f.nativeUnit=unit(d.group)
   c:Show()
  end)
@@ -591,44 +671,7 @@ local function makeOutline(parent,name,hp,color)
  end
  f:SetAlpha(0);return f
 end
--- Independent party debuff layer; the existing aura row is not modified.
-local dispelFilter='HARMFUL|RAID_PLAYER_DISPELLABLE'
--- Resolve learned friendly dispels from public spellbook data, not combat auras.
--- Native CustomAsset rendering selects the texture for a restricted aura type.
-local removalSpells={
- Magic={988,527,4987},
- Curse={475,2782},
- Poison={2893,8946,4987,1152,526},
- Disease={552,528,4987,1152,2870},
-}
-local function learnedRemovalAssets()
- local assets={}
- for kind,spells in pairs(removalSpells) do
-  for _,spell in ipairs(spells) do
-   local known=A.safe(C_SpellBook and C_SpellBook.IsSpellKnown,spell)
-   if not A.public(known) or known~=true then known=A.safe(IsPlayerSpell,spell) end
-   if not A.public(known) or known~=true then known=A.safe(IsSpellKnown,spell) end
-   -- A different learned rank can share the same localized spell name.
-   if not A.public(known) or known~=true then
-    local name=A.safe(C_Spell and C_Spell.GetSpellName,spell)
-    if A.public(name) and type(name)=='string' then
-     local slot,bank=A.safe(C_SpellBook and C_SpellBook.FindSpellBookSlotForSpell,name,false,false,false,false)
-     if A.public(slot) and A.public(bank) and type(slot)=='number' and Enum and Enum.SpellBookSpellBank and bank==Enum.SpellBookSpellBank.Player then
-      known=true
-     end
-    end
-   end
-   if A.public(known) and known==true then
-    local icon=A.safe(C_Spell and C_Spell.GetSpellTexture,spell)
-    if A.public(icon) and type(icon)=='number' and icon>0 then
-     assets[kind]={asset=icon,useAtlasSize=false,texCoords={left=.08,right=.92,top=.08,bottom=.92}}
-     break
-    end
-   end
-  end
- end
- return assets
-end
+-- Independent party debuff tint and center icon share the row spell resolver.
 local function buildPartyDebuff(p)
  local layer
  local ok,err=pcall(function()
@@ -657,10 +700,8 @@ local function buildPartyDebuff(p)
      if dispel then
       b.Icon:SetTexCoord(0,1,0,1)
       -- Never substitute an actual debuff or generic category icon here.
-      b.Icon:Hide()
-      if next(assets) and Enum.CustomAuraButtonDispelTypeTextureStyle.CustomAsset then
-       b:AddDispelTypeTexture(b.Icon,{showWhenHarmful=true,showWhenHelpful=false,showWithoutDispelType=false,style=Enum.CustomAuraButtonDispelTypeTextureStyle.CustomAsset,customDispelAssetMap=assets})
-      end
+      local registered,why=registerRemovalIcon(b,b.Icon,assets)
+      if not registered then p.dispelIconError=tostring(why) end
      else b:SetIcon(b.Icon) end
     end
    end})
@@ -668,7 +709,7 @@ local function buildPartyDebuff(p)
   end
   p.harmful=makeContainer('HARMFUL',false,true)
   p.dispellable=makeContainer(dispelFilter,true,true)
-  p.dispellableIcon=makeContainer(dispelFilter,true,false)
+  p.dispellableIcon=makeContainer(playerDispelFilter,true,false)
   layer:Hide()
  end)
  if ok then p.debuff=layer else if layer then pcall(layer.Hide,layer) end;p.debuffError=tostring(err);A.say('Party debuff setup: '..tostring(err)) end
@@ -930,7 +971,8 @@ local function updateOne(id,f)
     local ok=A.safe(function()
      local icon=a.icon
      if A.public(icon) and icon==nil then return false end
-     ic.tex:SetTexture(icon);return true
+     local replacement=fallbackRemovalTexture(d,u,filter,a)
+     if replacement then ic.tex:SetTexture(replacement) else ic.tex:SetTexture(icon) end;return true
     end)
     if ok then
      n=n+1;local z=filter=='HELPFUL' and base or base*1.25;ic:SetSize(z,z);ic:ClearAllPoints();ic:SetPoint('LEFT',f,'LEFT',offset,0);offset=offset+z+2;ic.auraUnit=u;ic.auraIndex=j;ic.auraFilter=filter
@@ -1066,18 +1108,49 @@ end
 function A.nativeLayout()
  -- Diagnostic isolation: do not reposition any Blizzard frames.
 end
-function A.refresh() if not A.ready then return end; if A.combat() then A.pending=true;return end; A.syncRaidProfile(); for id,f in pairs(A.frames) do if f.unitButton then local u=unit(ABRDB.elements[id].group); f.unitButton:SetAttribute('unit',u) end;A.apply(id) end; A.nativeLayout();A.update();if A.applyNatives then A.applyNatives() end end
+-- Unit buttons swallow every mouse button, so a spell bound to a mouse button never
+-- reached its action bar while hovering a frame. Hand the buttons ABR does not use
+-- back to the game; the hovered unit stays [@mouseover], and left/right click keep
+-- targeting and opening the menu. The client forbids this call in combat, so it runs
+-- only from A.refresh, which always waits for combat to end. Once per button is enough.
+local passButtons={'MiddleButton','Button4','Button5'}
+local passed=setmetatable({},{__mode='k'})
+local passError
+local function passMouseButtons(b)
+ if not b or passed[b] or A.combat() then return end
+ if type(b.SetPassThroughButtons)~='function' then passError='SetPassThroughButtons is not available';return end
+ local ok,err=pcall(b.SetPassThroughButtons,b,unpack(passButtons))
+ if ok then passed[b]=true else passError=tostring(err) end
+end
+-- /abrclicks: read-only check. Type it, hover a frame, then press Enter.
+SLASH_ABRCLICKS1='/abrclicks';SlashCmdList.ABRCLICKS=function()
+ local total,ready=0,0
+ for _,f in pairs(A.frames) do if f.unitButton then total=total+1;if passed[f.unitButton] then ready=ready+1 end end end
+ A.say('Mouse pass-through: '..ready..' of '..total..' unit buttons ready.'..(ready<total and passError and ' '..passError or ''))
+ for i=3,5 do
+  local action=A.safe(GetBindingAction,'BUTTON'..i,true)
+  A.say((i==3 and 'Middle button' or 'Mouse button '..i)..': '..(A.public(action) and type(action)=='string' and action~='' and action or 'not bound'))
+ end
+ local foci=A.safe(GetMouseFoci)
+ if not A.public(foci) or type(foci)~='table' or #foci==0 then A.say('Under the mouse: nothing.');return end
+ for i=1,math.min(#foci,5) do
+  local region=foci[i]
+  local name=A.safe(function() return region:GetName() end)
+  A.say('Under the mouse: '..(A.public(name) and type(name)=='string' and name or 'unnamed frame')..(passed[region] and ' (passes through)' or ''))
+ end
+end
+function A.refresh() if not A.ready then return end; if A.combat() then A.pending=true;return end; A.syncRaidProfile(); for id,f in pairs(A.frames) do if f.unitButton then local u=unit(ABRDB.elements[id].group); f.unitButton:SetAttribute('unit',u);passMouseButtons(f.unitButton) end;A.apply(id) end; A.nativeLayout();A.update();if A.applyNatives then A.applyNatives() end end
 local ev=CreateFrame('Frame');ev:RegisterEvent('PLAYER_LOGIN');ev:RegisterEvent('PLAYER_REGEN_ENABLED');ev:RegisterEvent('PLAYER_REGEN_DISABLED');ev:RegisterEvent('GROUP_ROSTER_UPDATE');ev:RegisterEvent('DISPLAY_SIZE_CHANGED');ev:RegisterEvent('PLAYER_TARGET_CHANGED');ev:RegisterEvent('PLAYER_FOCUS_CHANGED');ev:RegisterEvent('UNIT_SPELLCAST_START');ev:RegisterEvent('UNIT_SPELLCAST_STOP');ev:RegisterEvent('UNIT_SPELLCAST_CHANNEL_START');ev:RegisterEvent('UNIT_SPELLCAST_CHANNEL_STOP');ev:RegisterEvent('UNIT_SPELLCAST_INTERRUPTED');ev:RegisterEvent('UNIT_SPELLCAST_DELAYED');ev:RegisterEvent('UNIT_SPELLCAST_FAILED');ev:RegisterEvent('UNIT_SPELLCAST_CHANNEL_UPDATE');ev:RegisterEvent('UNIT_TARGET');ev:RegisterEvent('UNIT_AURA');ev:RegisterEvent('UNIT_CONNECTION');ev:RegisterEvent('PLAYER_ENTERING_WORLD');pcall(ev.RegisterEvent,ev,'UNIT_COMBAT');ev:SetScript('OnEvent',function(_,event,...)
  if event=='PLAYER_LOGIN' then if A.ready then return end; ABRDB=type(ABRDB)=='table' and ABRDB or {};ABRDB.elements=type(ABRDB.elements)=='table' and ABRDB.elements or {};ABRDB.unitText=type(ABRDB.unitText)=='table' and ABRDB.unitText or {};for k,v in pairs(A.unitTextDefaults) do if ABRDB.unitText[k]==nil then ABRDB.unitText[k]=v end end;migrateRangeOpacity(ABRDB.unitText);if ABRDB.finalBuildVersion~=1 then ABRDB.unitText.classColorNames=true;ABRDB.unitText.classColorHealth=true;ABRDB.finalBuildVersion=1 end;if ABRDB.layoutVersion~=1920 then for id,old in pairs(ABRDB.elements) do if defaults[id] and type(old)=='table' and type(old.x)=='number' and type(old.y)=='number' and type(old.w)=='number' and type(old.h)=='number' and type(old.font)=='number' then convert(old) end end;ABRDB.layoutVersion=1920 end;if not ABRDB.debuff30 then local cfg=ABRDB.elements.name_target;if cfg and cfg.auraBorderPx==1 then cfg.auraBorderPx=2 end;ABRDB.debuff30=true end;if ABRDB.styleVersion~=5 then
  for id,d in pairs(defaults) do local saved=ABRDB.elements[id];if type(saved)=='table' and (d.group=='target' or d.group:match('^P%d+$')) then local offset=d.group=='target' and 48 or 23;if type(saved.y)=='number' then saved.y=saved.y+offset end;if d.text=='HP' or d.text=='TARGET NAME AND HP' or d.text=='MP' or d.text=='TARGET MP' then saved.align='center';saved.font=d.font end end end
- ABRDB.styleVersion=5 end;if ABRDB.targetLayoutVersion~=6 then reorderTarget(ABRDB.elements);ABRDB.targetLayoutVersion=6 end;for id,d in pairs(defaults) do local saved=type(ABRDB.elements[id])=='table' and ABRDB.elements[id] or {};if saved.autoPower==nil and saved.bar and saved.bar~=d.bar then saved.autoPower=false end;for k,v in pairs(d) do if saved[k]==nil then saved[k]=v end end;ABRDB.elements[id]=saved end;migrateTargetBarHeights(ABRDB);migrateCompactParty(ABRDB);migratePartyLeft(ABRDB);migratePartyTop(ABRDB);rollbackPartyInset(ABRDB);migrateTargetRight(ABRDB);for id in pairs(defaults) do make(id) end;A.buildAwareness();A.buildEditor();A.ready=true;A.refresh();A.say('Loaded. /abr edit opens layout editor. /abr wownatives manages Blizzard visibility.');local elapsed=0;ev:SetScript('OnUpdate',function(_,dt) elapsed=elapsed+dt;if elapsed>=.2 then elapsed=0;local ok,err=pcall(A.update);if not ok and not A.reported then A.reported=true;A.say('Update error: '..tostring(err)) end end end)
+ ABRDB.styleVersion=5 end;if ABRDB.targetLayoutVersion~=6 then reorderTarget(ABRDB.elements);ABRDB.targetLayoutVersion=6 end;for id,d in pairs(defaults) do local saved=type(ABRDB.elements[id])=='table' and ABRDB.elements[id] or {};if saved.autoPower==nil and saved.bar and saved.bar~=d.bar then saved.autoPower=false end;for k,v in pairs(d) do if saved[k]==nil then saved[k]=v end end;ABRDB.elements[id]=saved end;migrateTargetBarHeights(ABRDB);migrateCompactParty(ABRDB);migratePartyLeft(ABRDB);migratePartyTop(ABRDB);rollbackPartyInset(ABRDB);migrateTargetRight(ABRDB);for id in pairs(defaults) do make(id) end;A.buildAwareness();A.buildEditor();A.ready=true;A.refresh();A.say('Loaded. /abr edit opens layout editor. /abr wownatives manages Blizzard visibility.');local elapsed=0;ev:SetScript('OnUpdate',function(_,dt) elapsed=elapsed+dt;if elapsed>=.2 or A.updateSoon then elapsed=0;A.updateSoon=nil;local ok,err=pcall(A.update);if not ok and not A.reported then A.reported=true;A.say('Update error: '..tostring(err)) end end end)
  elseif not A.ready then return
  elseif event=='PLAYER_REGEN_DISABLED' then if A.edit then A.toggle(false) end;A.update()
  elseif event=='PLAYER_REGEN_ENABLED' then A.pending=nil;A.refresh()
  elseif event=='PLAYER_TARGET_CHANGED' then targetHealthColor(A.frames.e17,ABRDB.elements.e17,'target',true);A.update()
  elseif event=='UNIT_COMBAT' then local u,action,_,amount=...;damageEvent(u,action,amount);updateAwareness()
  elseif event=='GROUP_ROSTER_UPDATE' then A.refresh()
- elseif event=='UNIT_CONNECTION' or event=='UNIT_AURA' or event=='UNIT_TARGET' or event:find('UNIT_SPELLCAST',1,true) then A.update() else A.refresh() end
+ elseif event=='UNIT_CONNECTION' or event=='UNIT_AURA' or event=='UNIT_TARGET' or event:find('UNIT_SPELLCAST',1,true) then A.updateSoon=true else A.refresh() end
 end)
 function A.toggleAuraPreview()
  if A.auraPreview then local f=A.auraPreview;f:SetShown(not f:IsShown());return end
@@ -1124,5 +1197,30 @@ local function auraProbe()
  end
  if A.errors and A.errors.e35 then A.say('Last row error: '..A.errors.e35) end
 end
-SLASH_ABR1='/abr';SlashCmdList.ABR=function(msg) if not A.ready then A.say('Initialization incomplete. /reload and report any Lua errors.');return end; msg=msg:lower():match('^%s*(.-)%s*$');if msg=='actiontest on' or msg=='actiontest off' then if A.combat() then A.say('Leave combat before changing diagnostic mode.');return end;ABRDB.actionDiagnostic=(msg=='actiontest on');ReloadUI() elseif msg=='equip' then if A.equipmentPanel then A.equipmentPanel() else A.say('Equipment module not loaded. Check the ABR installation and reload.') end elseif msg=='paging' or msg=='paging on' or msg=='paging off' then A.pagingCommand(msg) elseif msg=='aurapreview' then A.toggleAuraPreview() elseif msg=='auraprobe' then auraProbe() elseif msg:match('^minimap') then A.minimapCommand(msg) elseif msg=='raidpreview' then if not A.combat() then ABRDB.raidPreview=not ABRDB.raidPreview;A.toggle(true) end elseif msg=='mana' then if A.manaPanel then A.manaPanel() end elseif msg=='markerprobe' then if A.markerProbe then A.markerProbe() end elseif msg=='action' then if A.actionRoot then A.actionCommand() else A.say('Diagnostic: custom bars disabled. /abr actiontest on to test.') end elseif msg:match('^action size %d+$') then A.resizePrimary(tonumber(msg:match('%d+$'))) elseif msg=='castprobe' then local function fmt(v) if not A.public(v) then return 'restricted' end;return tostring(v) end;local n,_,_,st,en=A.safe(UnitCastingInfo,'target');local cn,_,_,cs,ce=A.safe(UnitChannelInfo,'target');A.say('Cast: '..fmt(n)..' start='..fmt(st)..' end='..fmt(en)..' channel='..fmt(cn)..' start='..fmt(cs)..' end='..fmt(ce)..' active='..fmt(A.frames.e36.active)..' visible='..fmt(ABRDB.elements.e36.visible));if A.errors and A.errors.e36 then A.say(A.errors.e36) end elseif msg=='action settings' then A.actionPanel() elseif msg=='text' or msg=='unittext' then if A.unitTextPanel then A.unitTextPanel() end elseif msg=='wownatives' or msg=='wownatives restore' then if A.nativeCommand then A.nativeCommand(msg=='wownatives restore') end elseif msg=='native' then if A.combat() then A.say('Leave combat first.');return end;ABRDB.native=not ABRDB.native;if ABRDB.native then A.nativeLayout();A.say('Native layout enabled; verify bars and chat.') else A.say('Native layout disabled. /reload restores Blizzard positions.') end elseif msg=='collapse' then ABRDB.autoCollapse=ABRDB.autoCollapse==false;A.update();A.say('Auto-collapse: '..(ABRDB.autoCollapse and 'ON' or 'OFF')) elseif msg=='reset' then if A.combat() then return end;StaticPopup_Show('ABR_RESET') elseif msg=='lock' then A.toggle(false) elseif msg=='help' then A.say('/abr edit | text | lock | action | action settings | equip | paging | paging on/off | actiontest on/off | native | wownatives | collapse | markerprobe | auraprobe | aurapreview | minimap | reset | help') else A.toggle(not A.edit) end end
+local function dispelProbe()
+ local assets=learnedRemovalAssets()
+ for _,kind in ipairs({'Curse','Magic','Poison','Disease'}) do
+  local id=removalIDs[kind]
+  if id then
+   local name=A.safe(C_Spell and C_Spell.GetSpellName,id)
+   A.say(kind..': '..(A.public(name) and type(name)=='string' and name or 'spell')..' #'..id..' texture='..assets[kind].asset)
+  else A.say(kind..': no supported learned player spell') end
+ end
+ local rows,groups,errors=0,0,0
+ for id,f in pairs(A.frames) do
+  local d=ABRDB.elements[id]
+  if f.icons and friendlyDispelRow(d) then
+   rows=rows+1;if f.nativeRemovalGroup and f.nativeAura then groups=groups+1 end
+   local err=f.nativeIconSetupError or f.nativeCallbackError or f.nativeAuraError
+   if err then errors=errors+1;if errors<=5 then A.say(id..': '..err) end end
+  end
+ end
+ A.say('Friendly aura rows='..rows..' native dispel groups='..groups..' setup errors='..errors)
+ for group,p in pairs(rangeParents) do
+  local err=p.dispelIconError or p.debuffError
+  if err then A.say(group..' center icon: '..err) end
+ end
+ A.say('Spell selections are resolved at login; /reload after learning a dispel.')
+end
+SLASH_ABR1='/abr';SlashCmdList.ABR=function(msg) if not A.ready then A.say('Initialization incomplete. /reload and report any Lua errors.');return end; msg=msg:lower():match('^%s*(.-)%s*$');if msg=='actiontest on' or msg=='actiontest off' then if A.combat() then A.say('Leave combat before changing diagnostic mode.');return end;ABRDB.actionDiagnostic=(msg=='actiontest on');ReloadUI() elseif msg=='equip' then if A.equipmentPanel then A.equipmentPanel() else A.say('Equipment module not loaded. Check the ABR installation and reload.') end elseif msg=='paging' or msg=='paging on' or msg=='paging off' then A.pagingCommand(msg) elseif msg=='aurapreview' then A.toggleAuraPreview() elseif msg=='auraprobe' then auraProbe() elseif msg=='dispelprobe' then dispelProbe() elseif msg=='nameplates bar' or msg=='nameplates bar on' or msg=='nameplates bar off' then if A.nameplatesHealthCommand then A.nameplatesHealthCommand(msg:match('bar%s+(%a+)$')) end elseif msg=='nameplates' then if A.nameplatesOpen then A.nameplatesOpen() end elseif msg=='camp' or msg=='camp toggle' then A.campCommand(msg) elseif msg:match('^flightmap') then A.flightMapCommand(msg) elseif msg:match('^minimap') then A.minimapCommand(msg) elseif msg=='raidpreview' then if not A.combat() then ABRDB.raidPreview=not ABRDB.raidPreview;A.toggle(true) end elseif msg=='mana' then if A.manaPanel then A.manaPanel() end elseif msg=='markerprobe' then if A.markerProbe then A.markerProbe() end elseif msg=='action' then if A.actionRoot then A.actionCommand() else A.say('Diagnostic: custom bars disabled. /abr actiontest on to test.') end elseif msg:match('^action size %d+$') then A.resizePrimary(tonumber(msg:match('%d+$'))) elseif msg=='castprobe' then local function fmt(v) if not A.public(v) then return 'restricted' end;return tostring(v) end;local n,_,_,st,en=A.safe(UnitCastingInfo,'target');local cn,_,_,cs,ce=A.safe(UnitChannelInfo,'target');A.say('Cast: '..fmt(n)..' start='..fmt(st)..' end='..fmt(en)..' channel='..fmt(cn)..' start='..fmt(cs)..' end='..fmt(ce)..' active='..fmt(A.frames.e36.active)..' visible='..fmt(ABRDB.elements.e36.visible));if A.errors and A.errors.e36 then A.say(A.errors.e36) end elseif msg=='action settings' then A.actionPanel() elseif msg=='text' or msg=='unittext' then if A.unitTextPanel then A.unitTextPanel() end elseif msg=='wownatives' or msg=='wownatives restore' then if A.nativeCommand then A.nativeCommand(msg=='wownatives restore') end elseif msg=='native' then if A.combat() then A.say('Leave combat first.');return end;ABRDB.native=not ABRDB.native;if ABRDB.native then A.nativeLayout();A.say('Native layout enabled; verify bars and chat.') else A.say('Native layout disabled. /reload restores Blizzard positions.') end elseif msg=='collapse' then ABRDB.autoCollapse=ABRDB.autoCollapse==false;A.update();A.say('Auto-collapse: '..(ABRDB.autoCollapse and 'ON' or 'OFF')) elseif msg=='reset' then if A.combat() then return end;StaticPopup_Show('ABR_RESET') elseif msg=='lock' then A.toggle(false) elseif msg=='help' then A.say('/abr edit | text | lock | action | action settings | equip | paging | paging on/off | actiontest on/off | native | wownatives | collapse | markerprobe | auraprobe | dispelprobe | aurapreview | minimap | flightmap | camp | nameplates | nameplates bar [on/off] | reset | help') else A.toggle(not A.edit) end end
 StaticPopupDialogs.ABR_RESET={text='Restore ABR factory defaults?',button1='Reset',button2='Cancel',OnAccept=function() ABRDB.elements=copy(defaults);ABRDB.raidProfiles=nil;ABRDB.raidProfileMode=nil;ABRDB.autoCollapse=true;A.refresh();if A.inspect then A.inspect(A.selected) end end,timeout=0,whileDead=true,hideOnEscape=true}

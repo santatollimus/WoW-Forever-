@@ -1,0 +1,6 @@
+Alpha 14 isolation: native bottom suppression only.
+Alpha 13 action module and core remain unchanged. Override bindings, special action paging and native repositioning remain disabled.
+Old bottom visibility flags are cleared once on upgrade so no native bar is hidden until explicitly requested. Other preferences are retained.
+With /abr actiontest on, open /abr wownatives and hide the native main action bar first. Test combat, stances and cooldowns. If clean, hide the remaining bottom components one at a time or use the master switch.
+Restore bottom (reload) clears bottom flags only. /abr actiontest off reloads without custom bars and blocks bottom suppression. /abr wownatives restore clears all native visibility preferences and reloads out of combat.
+Native keybindings are not redirected; click ABR buttons to test. No confirmed root cause. Report which switch preceded any error.
