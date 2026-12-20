@@ -991,6 +991,12 @@ frame:SetScript("OnEvent",function(_,event,arg)
         search:ClearFocus(); disarm()
     elseif event=="PLAYER_MONEY" then
         if frame:IsShown() then updateWallet() end
+    elseif event=="GET_ITEM_INFO_RECEIVED" and C_Timer and C_Timer.After then
+        -- Item data arrives one item at a time; redraw once for the whole batch.
+        if frame:IsShown() and not frame.itemRefreshQueued then
+            frame.itemRefreshQueued=true
+            C_Timer.After(.2,function() frame.itemRefreshQueued=false; if frame:IsShown() and not InCombatLockdown() then refresh() end end)
+        end
     elseif event~="ADDON_LOADED" and not InCombatLockdown() then
         if frame:IsShown() then refresh()
         elseif event=="BAG_UPDATE_DELAYED" or event=="PLAYER_LOGIN" or event=="PLAYER_REGEN_ENABLED" or event=="PLAYER_EQUIPMENT_CHANGED" then pcall(collect,true) end

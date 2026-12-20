@@ -1,5 +1,8 @@
-local VERSION = "0.1.73"
+local VERSION = "0.1.76"
 local COOLDOWN = 900
+-- Forever can mark API results secret. Never compare or persist those values.
+local function public(v) return (not issecretvalue or not issecretvalue(v)) and (not canaccessvalue or canaccessvalue(v)) end
+local function finite(v) return public(v) and type(v)=="number" and v==v and v<math.huge and v>-math.huge end
 -- Cooperative work budget, in milliseconds. Never reset the client's profiler.
 local SCAN_BUDGET_MS = 1.5
 local function scanClock()
@@ -29,8 +32,9 @@ end
 -- Read-only tooltip valuation. Use the same realm/faction snapshot as inventory.
 local function addMarketTooltip(tooltip, data)
     if tooltip ~= GameTooltip and tooltip ~= ItemRefTooltip then return end
-    local id = data and data.id
-    if type(id) ~= "number" or id <= 0 then return end
+    if not public(data) or type(data)~="table" or (canaccesstable and not canaccesstable(data)) then return end
+    local id = data.id
+    if not finite(id) or id <= 0 then return end
     local db = MurphysMarketDB
     local snapshot = db and db.markets and db.markets[key()]
     local record = snapshot and snapshot.items and snapshot.items[id]
@@ -670,13 +674,13 @@ local function process()
     while j.index < j.total do
         local name, _, count, quality, _, _, _, _, _, buyout, _, _, _, _, _, _, id = C_AuctionHouse.GetReplicateItemInfo(j.index)
         j.index = j.index + 1
-        if type(id)=="number" and id>0 and type(count)=="number" and count>0 then
+        if finite(id) and id>0 and finite(count) and count>0 then
             local r=j.items[id]
             if not r then r={listings=0,quantity=0,buyoutQuantity=0,prices={},priceTiers={}}; j.items[id]=r; j.unique=j.unique+1 end
             r.listings=r.listings+1; r.quantity=r.quantity+count
-            if name and name~="" then r.name=name end
-            if quality and quality>=0 then r.quality=quality end
-            if type(buyout)=="number" and buyout>0 then
+            if public(name) and type(name)=="string" and name~="" then r.name=name end
+            if finite(quality) and quality>=0 then r.quality=quality end
+            if finite(buyout) and buyout>0 then
                 local p=buyout/count
                 r.prices[#r.prices+1]=p; r.buyoutQuantity=r.buyoutQuantity+count
                 local tier=r.priceTiers[p]; if not tier then tier={qty=0,cost=0}; r.priceTiers[p]=tier end; tier.qty=tier.qty+count; tier.cost=tier.cost+buyout
@@ -705,8 +709,9 @@ local function summarize()
         r.buyoutListings=n; r.prices=nil
         if C_Item and C_Item.GetItemInfo then
             local name,_,_,_,_,_,_,_,_,_,vendor=C_Item.GetItemInfo(id)
-            r.name=r.name or name; r.vendorPrice=vendor
-            if type(vendor)=="number" then for unit in pairs(r.priceTiers) do if unit>=vendor then r.priceTiers[unit]=nil end end end
+            if public(name) and type(name)=="string" then r.name=r.name or name end
+            if finite(vendor) and vendor>=0 then r.vendorPrice=vendor end
+            if finite(vendor) and vendor>=0 then for unit in pairs(r.priceTiers) do if unit>=vendor then r.priceTiers[unit]=nil end end end
         end
         j.summarized=(j.summarized or 0)+1
         if shouldYield(i) then break end
@@ -730,7 +735,7 @@ frame:SetScript("OnEvent",function(_,event,arg)
     elseif event=="REPLICATE_ITEM_LIST_UPDATE" and state=="waiting" and opened then
         local ok,total=pcall(C_AuctionHouse.GetNumReplicateItems)
         if not ok then abort("Unable to read market response."); return end
-        if type(total)~="number" or total<=0 then abort("Empty or unavailable response."); return end
+        if not finite(total) or total<=0 then abort("Empty or unavailable response."); return end
         job={total=total,index=0,items={},unique=0,skipped=0,key=key()}; state="reading"; message="Processing market snapshot..."; refresh()
     end
 end)
@@ -741,7 +746,7 @@ frame:SetScript("OnUpdate",function(_,dt)
         local ok,err=pcall(state=="reading" and process or summarize)
         if not ok then abort("Processing error: "..tostring(err)) end
     end
-    elapsed=elapsed+dt; if elapsed>=0.5 then elapsed=0; if panel then refresh() end end
+    elapsed=elapsed+dt; if elapsed>=0.5 then elapsed=0; if panel and opened then refresh() end end
 end)
 SLASH_MURPHYSMARKET1="/mmarket"
 SlashCmdList.MURPHYSMARKET=function() if opened and createPanel() then toggleMarket() else print("Murphy's Market: Open the Auction House first.") end end
@@ -749,7 +754,7 @@ SlashCmdList.MURPHYSMARKET=function() if opened and createPanel() then toggleMar
 -- Explicit player-requested help only; no automatic chat output.
 SLASH_MURPHYSMARKETVERSION1="/mmversion"
 SlashCmdList.MURPHYSMARKETVERSION=function()
-    print("Murphy's Market "..VERSION.." | Map 0.0.19 | Bags 0.0.53 | Advisor 0.0.29 | Bank 0.0.12 | Loot 0.0.8")
+    print("Murphy's Market "..VERSION.." | Map 0.0.21 | Bags 0.0.54 | Advisor 0.0.31 | Bank 0.0.13 | Loot 0.0.8 | Dungeon 0.0.4")
 end
 SLASH_MURPHYSMARKETHELP1="/mmhelp"
 SlashCmdList.MURPHYSMARKETHELP=function()
@@ -763,5 +768,5 @@ SlashCmdList.MURPHYSMARKETHELP=function()
     print("/magold goal 1-10 | /magold xpgoal 1000-100000 - hourly targets")
     print("/madvisor [auto | alliance | horde] - advisor and faction theme")
     print("/mloot [on | off | retry on | retry off | status] - full-inventory loot advisor")
-    print("/mdungeon - dungeon loot | /mmversion - version | /mmhelp - commands")
+    print("/mdungeon [status] - dungeon loot and diagnostics | /mmversion - version | /mmhelp - commands")
 end

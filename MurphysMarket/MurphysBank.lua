@@ -187,6 +187,12 @@ e:SetScript('OnEvent',function(_,event)
  if event=='BANKFRAME_OPENED' then generation=generation+1; local token=generation; live=true; nativeMode=false; closing=false; placeWindows(); f:Show(); refresh(); suppressNative(); if C_Timer and C_Timer.After then C_Timer.After(0,function() if live and generation==token then suppressNative() end end); C_Timer.After(.3,function() if live and generation==token then refresh(); suppressNative() end end) end
  elseif event=='BANKFRAME_CLOSED' then generation=generation+1; live=false; nativeMode=false; closing=false; restoreNative(); f:Hide()
  elseif event=='PLAYER_REGEN_ENABLED' then MurphysBankApplyTheme()
+ elseif event=='GET_ITEM_INFO_RECEIVED' and C_Timer and C_Timer.After then
+  -- Item data arrives one item at a time; redraw once for the whole batch.
+  if live and f:IsShown() and not f.itemRefreshQueued then
+   f.itemRefreshQueued=true
+   C_Timer.After(.2,function() f.itemRefreshQueued=false; if live and f:IsShown() and not InCombatLockdown() then refresh() end end)
+  end
  elseif live and f:IsShown() and not InCombatLockdown() then refresh() end
 end)
 MurphysWindowResize(f,'bank',340,548,function() if f:IsShown() then render() end end,function() local x,y=f:GetCenter(); if x and y then db().windowPosition={x=x-UIParent:GetWidth()/2,y=y-UIParent:GetHeight()/2} end end)

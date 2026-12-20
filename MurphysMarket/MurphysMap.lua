@@ -2,10 +2,12 @@ local ADDON = ...
 local event = CreateFrame('Frame')
 local db, session, pending, seen, names, object = nil, nil, {}, {}, {}, nil
 local markers, canvas, hooked = {}, nil, false
+local waitingReceipts={}
 local WINDOW, CACHE = 12, 15
 local refresh, updatePanels
 local selected, selectedMap
 local focusSource, focusMap, focusCategory, focusItem
+local dungeonFocus,dungeonPin,dungeonCanvas
 local query=''
 local searchBox
 local categories = {"Creature", "Herbalism", "Mining", "Treasure", "Rare", "Unknown"}
@@ -124,6 +126,8 @@ local function rememberUnit(unit)
     local g=UnitGUID(unit)
     if not textValue(g) or (sourceKind(g)~='Creature' and sourceKind(g)~='Vehicle') then return end
     local id=sourceID(g)
+    local okName,n=pcall(UnitName,unit)
+    if okName and textValue(n) then names[g]={name=n,at=GetTime()} end
     local ok,c=pcall(UnitClassification,unit)
     if not ok or not textValue(c) then return end
     if id and (c=='rare' or c=='rareelite') then
@@ -260,17 +264,47 @@ local function newMarker(c)
     if f.SetMouseClickEnabled then f:SetMouseClickEnabled(false) end
     return f
 end
+-- A reference entrance is a separate map overlay, never an observed loot/spawn marker.
+local function hideDungeonPin()
+ if dungeonPin then dungeonPin:Hide() end
+end
+local function refreshDungeonPin(c,m,w,h)
+ hideDungeonPin()
+ if not dungeonFocus then return end
+ if dungeonFocus.mapID~=m then dungeonFocus=nil; return end
+ if w<=0 or h<=0 then return end
+ if dungeonCanvas~=c then dungeonCanvas=c; dungeonPin=nil end
+ if not dungeonPin then
+  local pin=CreateFrame('Frame',nil,c); dungeonPin=pin
+  pin:SetSize(34,34); pin:SetFrameStrata('HIGH'); pin:SetFrameLevel(c:GetFrameLevel()+150); pin:EnableMouse(true)
+  if pin.SetMouseClickEnabled then pin:SetMouseClickEnabled(false) end
+  local ring=pin:CreateTexture(nil,'BACKGROUND'); ring:SetAllPoints(); ring:SetTexture('Interface\\AddOns\\MurphysMarket\\Media\\SelectionRing')
+  local icon=pin:CreateTexture(nil,'ARTWORK'); icon:SetSize(22,22); icon:SetPoint('CENTER'); icon:SetTexture('Interface\\Icons\\INV_Misc_Map_01')
+  pin:SetScript('OnEnter',function(self)
+   local d=dungeonFocus; if not d then return end
+   GameTooltip:SetOwner(self,'ANCHOR_RIGHT'); GameTooltip:AddLine(d.zone..' entrance',1,.82,0)
+   GameTooltip:AddLine(d.mapName..string.format('  %.1f, %.1f',d.x*100,d.y*100),.85,.85,.85)
+   if d.creature then GameTooltip:AddLine('Selected: '..d.creature,.8,.8,.8) end
+   GameTooltip:AddLine('Reference approach; not an observed monster location.',.8,.8,.8)
+   if d.note then GameTooltip:AddLine(d.note,.8,.8,.8,true) end
+   GameTooltip:Show()
+  end)
+  pin:SetScript('OnLeave',hideTooltip); pin:SetScript('OnHide',hideTooltip)
+ end
+ dungeonPin:ClearAllPoints(); dungeonPin:SetPoint('CENTER',c,'TOPLEFT',w*dungeonFocus.x,-h*dungeonFocus.y); dungeonPin:Show()
+end
 refresh=function()
     if not db or not WorldMapFrame or not WorldMapFrame.GetCanvas then return end
     local c=WorldMapFrame:GetCanvas(); if not c then return end
     if canvas~=c then for _,f in ipairs(markers) do f:Hide() end; markers={}; canvas=c end
     for _,f in ipairs(markers) do f:Hide(); f.records=nil end
-    if not WorldMapFrame:IsShown() then return end
+    if not WorldMapFrame:IsShown() then hideDungeonPin(); return end
     local m=WorldMapFrame:GetMapID(); if selectedMap~=m then selected=nil; selectedMap=m end
     if focusMap and focusMap~=m then focusSource=nil; focusMap=nil; focusCategory=nil; focusItem=nil end
     if updatePanels then updatePanels(m) end
-    if not db.enabled and not focusSource then return end
     local w,h=c:GetWidth(),c:GetHeight()
+    refreshDungeonPin(c,m,w,h)
+    if not db.enabled and not focusSource then return end
     if w<=0 or h<=0 then return end
     local groups,order,treasureGroups={},{},{}
     for _,r in ipairs(db.observations) do
@@ -478,7 +512,7 @@ local function bindMap()
     hooked=true
     hooksecurefunc(WorldMapFrame,'OnMapChanged',refresh)
     WorldMapFrame:HookScript('OnShow',refresh)
-    WorldMapFrame:HookScript('OnHide',hidePanels)
+    WorldMapFrame:HookScript('OnHide',function() hidePanels(); hideDungeonPin(); dungeonFocus=nil end)
     WorldMapFrame:HookScript('OnSizeChanged',refresh)
     for _,method in ipairs({'Maximize','Minimize','SynchronizeDisplayState'}) do
         if type(WorldMapFrame[method])=='function' then hooksecurefunc(WorldMapFrame,method,refresh) end
@@ -508,6 +542,7 @@ local function focusRecordedSource(mapID,name,cat,itemID)
     if not WorldMapFrame:IsShown() then say('Unable to open world map'); return false end
     WorldMapFrame:SetMapID(mapID)
     if WorldMapFrame:GetMapID()~=mapID then say('Unable to open recorded zone'); return false end
+    dungeonFocus=nil; hideDungeonPin()
     selected=nil; selectedMap=mapID; focusSource=name; focusMap=mapID; focusCategory=cat; focusItem=itemID; offset=0
     if searchBox then searchBox:SetText('') end
     refresh()
@@ -520,23 +555,57 @@ function MurphysMapFocusGathering(mapID,name,cat,itemID)
     if cat~='Mining' and cat~='Herbalism' then return false end
     return focusRecordedSource(mapID,name,cat,itemID)
 end
+-- Left-click from Advisor Dungeons. Never move the player, modify secure attributes,
+-- set a persistent user waypoint, or invent an exact monster spawn inside an instance.
+function MurphysMapFocusDungeon(zone,creature)
+ if InCombatLockdown and InCombatLockdown() then say('Open the dungeon entrance after combat.'); return false end
+ if not MurphysDungeonReference then say('Dungeon reference catalog unavailable'); return false end
+ local ref=MurphysDungeonReference(zone)
+ if not ref then say('No entrance reference for '..tostring(zone)); return false end
+ if not C_Map or not C_Map.GetMapInfo then say('World map is unavailable'); return false end
+ local mapID
+ for _,id in ipairs({ref.mapID,ref.altMapID}) do
+  local ok,info=pcall(C_Map.GetMapInfo,id)
+  if ok and publicTable(info) and textValue(info.name) and info.name==ref.mapName then mapID=id; break end
+ end
+ if not mapID then say('Entrance zone not found in this client: '..ref.mapName); return false end
+ if not WorldMapFrame and C_AddOns and C_AddOns.LoadAddOn then pcall(C_AddOns.LoadAddOn,'Blizzard_WorldMap') end
+ if not WorldMapFrame or not WorldMapFrame.SetMapID or not WorldMapFrame.GetCanvas then say('World map is unavailable'); return false end
+ local ok,err=pcall(function()
+  bindMap()
+  if not WorldMapFrame:IsShown() then ShowUIPanel(WorldMapFrame) end
+  if not WorldMapFrame:IsShown() then return end
+  WorldMapFrame:SetMapID(mapID)
+ end)
+ if not ok or not WorldMapFrame:IsShown() or WorldMapFrame:GetMapID()~=mapID then say('Unable to open entrance zone '..ref.mapName); return false end
+ selected=nil; selectedMap=mapID; focusSource=nil; focusMap=nil; focusCategory=nil; focusItem=nil; offset=0
+ if searchBox then searchBox:SetText('') end
+ dungeonFocus={zone=MurphysDungeonCanonicalZone(zone),creature=creature,mapID=mapID,mapName=ref.mapName,x=ref.x,y=ref.y,note=ref.note}
+ refresh()
+ return true
+end
 local function prune(now)
     for i=#pending,1,-1 do if pending[i].closed and now-pending[i].at>WINDOW then table.remove(pending,i) end end
     for id,t in pairs(seen) do if now-t>60 then seen[id]=nil end end
+    for i=#waitingReceipts,1,-1 do if now-waitingReceipts[i].at>WINDOW then table.remove(waitingReceipts,i) end end
     for g,n in pairs(names) do if now-n.at>60 then names[g]=nil end end
 end
--- Party dungeons hide player coordinates; record those loots without a map position.
+-- Instances have their own collector; do not record their loot as world pins.
 local function dungeonName()
-    local name,kind=GetInstanceInfo()
-    if textValue(name) and public(kind) and kind=='party' then return name end
+    local _,kind=GetInstanceInfo()
+    return public(kind) and kind=='party'
 end
 local function snapshot()
     local now=GetTime(); prune(now)
     if session and not session.closed then return end
+    -- Dungeon observations are now captured independently in MurphysDungeon.lua.
+    -- Do not duplicate new observations or attach instance drops to world map pins.
+    if dungeonName() then session=nil; return end
     local m,x,y=location(); local instance
-    if not m then instance=dungeonName(); if not instance then session=nil; return end end
+    if not m then session=nil; return end
     rememberUnit('target'); rememberUnit('mouseover')
-    local cursor=C_TooltipInfo.GetWorldCursor()
+    local cursor
+    if C_TooltipInfo and C_TooltipInfo.GetWorldCursor then local ok,v=pcall(C_TooltipInfo.GetWorldCursor); if ok and publicTable(v) then cursor=v end end
     local s={mapID=m,x=x,y=y,instance=instance,time=time(),at=now,slots={},records={}}
     local count=GetNumLootItems()
     if not public(count) or type(count)~="number" then return end
@@ -558,59 +627,87 @@ local function snapshot()
             if world then s.slots[i]={index=i,id=id,name=n,quantity=q,sources=sources,received=0} end
         end
     end
-    session=s; pending[#pending+1]=s
+    if next(s.slots) then session=s; pending[#pending+1]=s end
 end
 local function record(s,src,slot,qty)
     local key=src.guid or 'ambiguous'
     local r=s.records[key]
     if not r then
-        r={mapID=s.mapID,x=s.x,y=s.y,instance=s.instance,time=s.time,name=src.name,kind=src.kind,sourceID=src.id,guid=src.guid,confidence=src.confidence,category=(src.id and db.rareIDs[src.id] and (src.kind=='Creature' or src.kind=='Vehicle')) and 'Rare' or src.category,items={}}
+        r={mapID=s.mapID,x=s.x,y=s.y,instance=s.instance,time=s.time,name=src.name,kind=src.kind,sourceID=src.id,confidence=src.confidence,category=(src.id and db.rareIDs[src.id] and (src.kind=='Creature' or src.kind=='Vehicle')) and 'Rare' or src.category,items={}}
         s.records[key]=r; table.insert(db.observations,r)
     end
     for _,it in ipairs(r.items) do if it.id==slot.id then it.quantity=it.quantity+qty; return end end
     r.items[#r.items+1]={id=slot.id,name=slot.name,quantity=qty}
     if category(r)=='Treasure' then lootQuality(r.items[#r.items]) end
 end
-local function receipt(...)
-    local msg=...; local line,guid=select(11,...)
-    local player=UnitGUID('player')
-    if not db or not textValue(guid) or not textValue(player) or guid~=player or not textValue(msg) or not public(line) then return end
-    local now=GetTime(); prune(now)
-    if line and seen[line] then return end
-    local id=itemID(msg); if not id then return end
-    local qty=tonumber(msg:match('|h|r%s*[xX]%s*(%d+)') or msg:match('|h%s*[xX]%s*(%d+)')) or 1
-    local candidates={}
-    for _,s in ipairs(pending) do
-        for _,slot in pairs(s.slots) do
-            if slot.id==id and slot.received<slot.quantity and slot.cleared then candidates[#candidates+1]={s=s,slot=slot} end
-        end
+-- CHAT_MSG_LOOT may precede LOOT_SLOT_CLEARED. Bind receipts to the slots that
+-- existed when the message arrived, then wait for a clear; never match future loot.
+local function applyReceipt(entry)
+    local candidates=entry.candidates; local qty=entry.qty
+    local available,cleared=0,0
+    for _,v in ipairs(candidates) do
+        local remaining=v.slot.quantity-v.slot.received
+        available=available+remaining
+        if v.slot.cleared then cleared=cleared+remaining end
     end
-    -- Reject cross-session ambiguity rather than attach a receipt to the wrong location.
-    if #candidates==0 then return end
-    local s=candidates[1].s
-    for _,v in ipairs(candidates) do if v.s~=s then return end end
-    table.sort(candidates,function(a,b) return a.slot.index<b.slot.index end)
-    local available=0
-    for _,v in ipairs(candidates) do available=available+v.slot.quantity-v.slot.received end
-    if qty>available then return end
+    if qty>available then return true end
+    if cleared<qty then return false end
     if #candidates>1 and qty<available then
         local g=candidates[1].slot.sources[1].guid
-        for _,v in ipairs(candidates) do if #v.slot.sources~=1 or v.slot.sources[1].guid~=g then return end end
+        for _,v in ipairs(candidates) do if #v.slot.sources~=1 or v.slot.sources[1].guid~=g then return true end end
     end
-    if line then seen[line]=now end
     for _,v in ipairs(candidates) do
-        local slot=v.slot; local take=math.min(qty,slot.quantity-slot.received)
+        local slot=v.slot
+        local take=slot.cleared and math.min(qty,slot.quantity-slot.received) or 0
         if take>0 then
-            if #slot.sources==1 then record(s,slot.sources[1],slot,take)
+            if #slot.sources==1 then record(v.s,slot.sources[1],slot,take)
             else
-                -- Multi-source slots are not attributed to a specific creature without proof.
-                record(s,{name='Multiple loot sources',kind='Mixed',confidence='ambiguous source'},slot,take)
+                -- Full multi-source awards can be apportioned only when all quantities agree.
+                local sum=0; for _,src in ipairs(slot.sources) do sum=sum+src.quantity end
+                if slot.received==0 and take==slot.quantity and sum==take then
+                    for _,src in ipairs(slot.sources) do record(v.s,src,slot,src.quantity) end
+                else record(v.s,{name='Multiple loot sources',kind='Mixed',confidence='ambiguous source'},slot,take) end
             end
             slot.received=slot.received+take; qty=qty-take
         end
         if qty==0 then break end
     end
-    refresh()
+    refresh(); return true
+end
+local function flushReceipts()
+    prune(GetTime())
+    local i=1
+    while i<=#waitingReceipts do
+        if applyReceipt(waitingReceipts[i]) then table.remove(waitingReceipts,i) else i=i+1 end
+    end
+end
+local function receipt(...)
+    local msg=...; local line,guid=select(11,...)
+    if not db or not textValue(msg) then return end
+    local id,qty
+    if MurphysParseSelfLootReceipt then id,qty=MurphysParseSelfLootReceipt(msg,true)
+    else
+        local player=UnitGUID('player')
+        if not textValue(guid) or not textValue(player) or guid~=player or not msg:find('^You receive loot:') then return end
+        id=itemID(msg); qty=tonumber(msg:match('|h|r%s*[xX]%s*(%d+)') or msg:match('|h%s*[xX]%s*(%d+)')) or 1
+    end
+    if not id or not qty or qty<1 then return end
+    local now=GetTime(); prune(now)
+    local validLine=public(line) and type(line)=='number' and line>0
+    if validLine and seen[line] then return end
+    local candidates={}
+    for _,s in ipairs(pending) do
+        for _,slot in pairs(s.slots) do
+            if slot.id==id and slot.received<slot.quantity then candidates[#candidates+1]={s=s,slot=slot} end
+        end
+    end
+    if #candidates==0 then return end
+    local s=candidates[1].s
+    for _,v in ipairs(candidates) do if v.s~=s then return end end
+    table.sort(candidates,function(a,b) return a.slot.index<b.slot.index end)
+    if validLine then seen[line]=now end
+    waitingReceipts[#waitingReceipts+1]={candidates=candidates,qty=qty,at=now}
+    flushReceipts()
 end
 local function init()
     MurphysMapDB=MurphysMapDB or {schema=1,enabled=true,observations={}}
@@ -625,29 +722,29 @@ local function init()
     end
     rememberUnit('target'); rememberUnit('mouseover')
     TooltipDataProcessor.AddTooltipPostCall(2,remember); TooltipDataProcessor.AddTooltipPostCall(4,remember)
-    for _,e in ipairs({'LOOT_READY','LOOT_SLOT_CLEARED','LOOT_CLOSED','CHAT_MSG_LOOT','PLAYER_ENTERING_WORLD','PLAYER_TARGET_CHANGED','UPDATE_MOUSEOVER_UNIT','UNIT_CLASSIFICATION_CHANGED','GET_ITEM_INFO_RECEIVED'}) do event:RegisterEvent(e) end
+    for _,e in ipairs({'LOOT_READY','LOOT_OPENED','LOOT_SLOT_CLEARED','LOOT_CLOSED','CHAT_MSG_LOOT','PLAYER_ENTERING_WORLD','PLAYER_TARGET_CHANGED','UPDATE_MOUSEOVER_UNIT','UNIT_CLASSIFICATION_CHANGED','GET_ITEM_INFO_RECEIVED'}) do event:RegisterEvent(e) end
     SLASH_MURPHYSMAP1='/mmap'
     SlashCmdList.MURPHYSMAP=function(msg)
         msg=msg:lower():match('^%s*(.-)%s*$')
-        if msg=='clear' then focusSource=nil; focusMap=nil; focusCategory=nil; focusItem=nil; selected=nil; refresh()
-        elseif msg=='toggle' then focusSource=nil; focusMap=nil; focusCategory=nil; focusItem=nil; db.enabled=not db.enabled; refresh(); say(db.enabled and 'Markers enabled' or 'Markers hidden')
+        if msg=='clear' then dungeonFocus=nil; hideDungeonPin(); focusSource=nil; focusMap=nil; focusCategory=nil; focusItem=nil; selected=nil; refresh()
+        elseif msg=='toggle' then dungeonFocus=nil; hideDungeonPin(); focusSource=nil; focusMap=nil; focusCategory=nil; focusItem=nil; db.enabled=not db.enabled; refresh(); say(db.enabled and 'Markers enabled' or 'Markers hidden')
         elseif msg=='status' then say(#db.observations..' saved observations; markers '..(db.enabled and 'on' or 'off'))
         else say('/mmap status | /mmap toggle | /mmap clear') end
     end
-    bindMap(); say('v0.0.19 loaded. /mmap status')
+    bindMap(); say('v0.0.21 loaded. /mmap status')
 end
 event:RegisterEvent('ADDON_LOADED')
 event:SetScript('OnEvent',function(_,e,...)
     if e=='ADDON_LOADED' then if ...==ADDON then init() elseif db then bindMap() end
-    elseif e=='PLAYER_ENTERING_WORLD' then bindMap(); rememberUnit('target'); rememberUnit('mouseover')
+    elseif e=='PLAYER_ENTERING_WORLD' then session=nil; pending={}; waitingReceipts={}; names={}; object=nil; bindMap(); rememberUnit('target'); rememberUnit('mouseover')
     elseif e=='PLAYER_TARGET_CHANGED' then rememberUnit('target')
     elseif e=='UPDATE_MOUSEOVER_UNIT' then rememberUnit('mouseover')
     elseif e=='UNIT_CLASSIFICATION_CHANGED' then local unit=...; if textValue(unit) then rememberUnit(unit) end
     elseif e=='GET_ITEM_INFO_RECEIVED' then
         local id,ok=...
-        if public(id) and type(id)=='number' and requestedQuality[id] and ok then refresh() end
-    elseif e=='LOOT_READY' then snapshot()
-    elseif e=='LOOT_SLOT_CLEARED' then local i=...; if public(i) and type(i)=="number" and session and session.slots[i] then session.slots[i].cleared=true end
+        if public(id) and type(id)=='number' and requestedQuality[id] and public(ok) and ok then refresh() end
+    elseif e=='LOOT_READY' or e=='LOOT_OPENED' then snapshot()
+    elseif e=='LOOT_SLOT_CLEARED' then local i=...; if public(i) and type(i)=="number" and session and session.slots[i] then session.slots[i].cleared=true; flushReceipts() end
     elseif e=='LOOT_CLOSED' then if session then session.closed=true; session.at=GetTime() end
     elseif e=='CHAT_MSG_LOOT' then receipt(...) end
 end)

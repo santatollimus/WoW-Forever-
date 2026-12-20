@@ -18,20 +18,18 @@ rule(-247); local bottomRule=f:CreateTexture(nil,'ARTWORK'); bottomRule:SetPoint
 local headers={}
 local sortKey,descending=nil,true
 local selected='Herbs'
-local dungeonNameMode=0
+local dungeonView='Monster drops'
+local dungeonViews={'Monster drops','Creature roster','By item','My loot','Group rolls'}
+local dUI={headers={},query='',kind='All',refs=true,itemFilter='All'}
 local update
 local requestClose
 local function header(key,x,w,label,align)
  local b=CreateFrame('Button',nil,f); b:SetPoint('TOPLEFT',x,-250); b:SetSize(w,20)
  local t=b:CreateFontString(nil,'OVERLAY','GameFontNormalSmall'); t:SetAllPoints(); t:SetJustifyH(align); t:SetText(label)
  b:SetHighlightTexture('Interface\\QuestFrame\\UI-QuestTitleHighlight','ADD')
- headers[key]={text=t,label=label}
+ headers[key]={text=t,label=label,button=b}
  b:SetScript('OnClick',function()
-  if selected=='Dungeons' and key=='name' then
-   dungeonNameMode=dungeonNameMode%4+1; sortKey='name'; descending=dungeonNameMode%2==0
-  else
-   if sortKey==key then descending=not descending else sortKey=key; descending=(key=='price' or key=='qty') end
-  end
+  if sortKey==key then descending=not descending else sortKey=key; descending=(key=='price' or key=='qty') end
   update()
  end)
 end
@@ -39,6 +37,47 @@ header('name',16,235,'Resource','LEFT')
 header('zone',257,310,'Zone / source','LEFT')
 header('price',571,90,'Market/unit','RIGHT')
 header('qty',666,60,'Looted','RIGHT')
+-- Independent dungeon columns: native text/coin fields, sortable and never overloaded.
+local dungeonLayouts={
+ ['Monster drops']={{'name',16,151,'Monster','LEFT'},{'zone',171,119,'Dungeon','LEFT'},{'source',294,156,'Known drop','LEFT'},{'market',454,93,'Market/unit','RIGHT'},{'vendor',551,93,'Vendor/unit','RIGHT'},{'qty',648,38,'Seen','RIGHT'},{'kills',690,38,'Kills','RIGHT'}},
+ ['By item']={{'source',16,164,'Item','LEFT'},{'name',184,147,'Monster','LEFT'},{'zone',335,115,'Dungeon','LEFT'},{'market',454,93,'Market/unit','RIGHT'},{'vendor',551,93,'Vendor/unit','RIGHT'},{'qty',648,38,'Seen','RIGHT'},{'kills',690,38,'Kills','RIGHT'}},
+ ['Creature roster']={{'name',16,246,'Monster','LEFT'},{'zone',266,202,'Dungeon','LEFT'},{'dropCount',472,99,'Drop records','RIGHT'},{'qty',575,72,'Seen','RIGHT'},{'kills',651,77,'Kills','RIGHT'}},
+ ['My loot']={{'name',16,244,'Item','LEFT'},{'zone',264,192,'Dungeon','LEFT'},{'market',460,95,'Market/unit','RIGHT'},{'vendor',559,95,'Vendor/unit','RIGHT'},{'qty',658,70,'Looted','RIGHT'}},
+ ['Group rolls']={{'name',16,244,'Item','LEFT'},{'zone',264,192,'Dungeon','LEFT'},{'market',460,95,'Market/unit','RIGHT'},{'vendor',559,95,'Vendor/unit','RIGHT'},{'qty',658,70,'Rolls','RIGHT'}},
+}
+local function numericKey(k) return k=='market' or k=='vendor' or k=='qty' or k=='kills' or k=='dropCount' end
+local function dungeonSort(out,key,desc)
+ local function value(a) local v=a[key]; return type(v)=='string' and v:lower() or v end
+ table.sort(out,function(a,b)
+  local x,y=value(a),value(b)
+  if x==nil and y~=nil then return false end
+  if y==nil and x~=nil then return true end
+  if x~=y then if desc then return x>y else return x<y end end
+  if a.name~=b.name then return a.name<b.name end
+  if a.zone~=b.zone then return a.zone<b.zone end
+  if (a.source or '')~=(b.source or '') then return (a.source or '')<(b.source or '') end
+  return (a.id or 0)<(b.id or 0)
+ end)
+end
+local function dungeonHeader(c)
+ local k=c[1]; local h=dUI.headers[k]
+ if not h then
+  local b=CreateFrame('Button',nil,f); local t=b:CreateFontString(nil,'OVERLAY','GameFontNormalSmall'); t:SetAllPoints()
+  b:SetHighlightTexture('Interface\\QuestFrame\\UI-QuestTitleHighlight','ADD')
+  b:SetScript('OnClick',function() if sortKey==k then descending=not descending else sortKey=k; descending=numericKey(k) end; update() end)
+  h={button=b,text=t}; dUI.headers[k]=h
+ end
+ h.button:ClearAllPoints(); h.button:SetPoint('TOPLEFT',c[2],-250); h.button:SetSize(c[3],20); h.text:SetJustifyH(c[5]); h.button:Show()
+ return h
+end
+local function dungeonHeaderLayout(inDungeon,effective,desc)
+ for _,h in pairs(headers) do h.button:SetShown(not inDungeon) end
+ for _,h in pairs(dUI.headers) do h.button:Hide() end
+ if inDungeon then for _,c in ipairs(dungeonLayouts[dungeonView]) do
+  local h=dungeonHeader(c); h.text:SetText(c[4]..(effective==c[1] and (desc and ' v' or ' ^') or ''))
+ end end
+end
+local function creatureMode() return dungeonView=='Monster drops' or dungeonView=='By item' or dungeonView=='Creature roster' end
 local function sortRows(out,key,desc)
  local function value(a)
   if key=='zone' then return string.lower(a.zone..' / '..a.source) end
@@ -69,7 +108,7 @@ local function makeAdvisorRow(i)
  link:Hide()
  link:SetScript('OnClick',function(self)
   local v=self.result
-  if not v then return end
+  if not v or selected=='Dungeons' then return end
   local opened
   if v.gatherCategory then
    if MurphysMapFocusGathering then opened=MurphysMapFocusGathering(v.mapID,v.creature,v.gatherCategory,v.id) end
@@ -78,11 +117,12 @@ local function makeAdvisorRow(i)
  end)
  link:SetScript('OnEnter',function(self)
   if not self.result then return end
-  GameTooltip:SetOwner(self,'ANCHOR_RIGHT'); GameTooltip:AddLine('Show '..self.result.creature..' on the map'); GameTooltip:AddLine(self.result.gatherCategory and 'Recorded gathering locations in this zone' or 'Recorded loot locations',.8,.8,.8); GameTooltip:Show()
+  GameTooltip:SetOwner(self,'ANCHOR_RIGHT')
+  GameTooltip:AddLine('Show '..self.result.creature..' on the map'); GameTooltip:AddLine(self.result.gatherCategory and 'Recorded gathering locations in this zone' or 'Recorded loot locations',.8,.8,.8); GameTooltip:Show()
  end)
  link:SetScript('OnLeave',function(self) if GameTooltip:IsOwned(self) then GameTooltip:Hide() end end)
  link:SetScript('OnHide',function(self) if GameTooltip:IsOwned(self) then GameTooltip:Hide() end end)
- rows[i]={a,b,c,d}; rows[i].link=link; rows[i].bg=bg
+ rows[i]={a,b,c,d}; rows[i].link=link; rows[i].bg=bg; rows[i].y=y; rows[i].dc={}; rows[i].dl={}
 end
 local empty=text(16,-274,700,40,'','GameFontHighlightSmall'); empty:SetJustifyV('TOP')
 local footer=text(16,-598,730,20,'Market asking prices, not guaranteed profit. No farming-time estimates.','GameFontHighlightSmall'); footer:ClearAllPoints(); footer:SetPoint('BOTTOMLEFT',16,12)
@@ -91,20 +131,104 @@ local function coin(v)
  local a={}; local function add(n,c) if n>0 then a[#a+1]=n..'|TInterface\\AddOns\\MurphysMarket\\Media\\Coin'..c..':12:12|t' end end
  add(math.floor(v/10000),'Gold'); add(math.floor(v%10000/100),'Silver'); add(v%100,'Copper'); return table.concat(a,' ')
 end
+local function dungeonMoney(v) if v==nil then return '|cff888888--|r' end; v=math.floor(v+.5); if v==0 then return '0c' end; return coin(v) end
+local function dungeonNumber(v) return v~=nil and tostring(v) or '|cff888888--|r' end
+local function showDungeonTooltip(self)
+ local v,k=self.result,self.key; if not v then return end
+ GameTooltip:SetOwner(self,'ANCHOR_RIGHT')
+ if k=='source' or (k=='name' and not v.class) then
+  local shown=false
+  if v.id and GameTooltip.SetItemByID and not (InCombatLockdown and InCombatLockdown()) then shown=pcall(GameTooltip.SetItemByID,GameTooltip,v.id) end
+  if not shown then GameTooltip:AddLine(v.class and (v.source or v.name) or v.name) end
+  if v.listings then GameTooltip:AddLine('Saved buyout listings: '..v.listings,.8,.8,.8) end
+  if v.bindOnPickup then GameTooltip:AddLine('Binds on pickup; auction value is not realizable.',1,.6,.2) end
+  if v.vendorSource then GameTooltip:AddLine('Vendor: '..v.vendorSource,.8,.8,.8) end
+  if v.class then GameTooltip:AddLine('Source: '..v.name,.8,.8,.8) end
+  if v.id then GameTooltip:AddLine('Click to find all observed dungeon sources.',.7,.9,.7) end
+ elseif k=='name' or k=='zone' then
+  GameTooltip:AddLine(v.name,1,.82,0)
+  if v.class then GameTooltip:AddLine(v.class..(v.npc and (' | NPC '..v.npc) or ''),.8,.8,.8) end
+  if v.reference then GameTooltip:AddLine('Reference roster only; not personally observed.',.8,.8,.8) end
+  GameTooltip:AddLine('Dungeon: '..v.zone)
+  GameTooltip:AddLine('Left-click to open the dungeon entrance.',.7,.9,.7)
+  if v.kills~=nil then GameTooltip:AddLine('Kills: '..v.kills..' | '..(v.killSource or 'Recorded'),.8,.8,.8) end
+ else
+  GameTooltip:AddLine(v.name)
+  if k=='kills' then GameTooltip:AddLine(v.kills and (v.killSource or 'Recorded kills') or 'No confirmed kills recorded; unknown, not zero.',.8,.8,.8)
+  elseif k=='qty' then GameTooltip:AddLine(v.class and 'Quantity observed, not kills or items won.' or 'Recorded receipt / roll quantity.',.8,.8,.8)
+  elseif k=='market' then GameTooltip:AddLine('Saved auction median per item; asking price, not a sale.',.8,.8,.8); if v.listings then GameTooltip:AddLine(v.listings..' buyout listings',.8,.8,.8) end
+  elseif k=='vendor' then GameTooltip:AddLine(v.vendorSource or 'No vendor price recorded.',.8,.8,.8)
+  else GameTooltip:AddLine('Distinct observed source-item records.',.8,.8,.8) end
+ end
+ GameTooltip:Show()
+end
+local function dungeonCell(r,c)
+ local k=c[1]; local t=r.dc[k]; local link=r.dl[k]
+ if not t then
+  t=text(c[2],r.y,c[3],25,'','GameFontHighlightSmall'); t:SetWordWrap(false); r.dc[k]=t
+  link=CreateFrame('Button',nil,f); link.key=k; link:SetHighlightTexture('Interface\\QuestFrame\\UI-QuestTitleHighlight','ADD'); r.dl[k]=link
+  link:RegisterForClicks('LeftButtonUp')
+  link:SetScript('OnEnter',showDungeonTooltip)
+  link:SetScript('OnLeave',function(self) if GameTooltip:IsOwned(self) then GameTooltip:Hide() end end)
+  link:SetScript('OnHide',function(self) if GameTooltip:IsOwned(self) then GameTooltip:Hide() end end)
+  link:SetScript('OnClick',function(self)
+   local v=self.result; if not v then return end
+   if self.key=='zone' or (self.key=='name' and v.class) then
+    if MurphysMapFocusDungeon and MurphysMapFocusDungeon(v.zone,v.name) then requestClose() end
+   elseif (self.key=='source' or (self.key=='name' and not v.class)) and v.id and dUI.inspectItem then dUI.inspectItem(v) end
+  end)
+ end
+ t:ClearAllPoints(); t:SetPoint('TOPLEFT',c[2],r.y); t:SetSize(c[3],25); t:SetJustifyH(c[5]); t:Show()
+ link:ClearAllPoints(); link:SetPoint('TOPLEFT',c[2],r.y); link:SetSize(c[3],25)
+ return t,link
+end
+local function drawDungeonRow(r,a)
+ for _,t in ipairs(r) do t:Hide() end
+ r.link.result=nil; r.link:Hide()
+ if r.layout~=dungeonView then
+  for _,t in pairs(r.dc) do t:Hide() end; for _,l in pairs(r.dl) do l:Hide(); l.result=nil end
+  for _,c in ipairs(dungeonLayouts[dungeonView]) do dungeonCell(r,c) end
+  r.layout=dungeonView
+ end
+ for _,c in ipairs(dungeonLayouts[dungeonView]) do
+  local k=c[1]; local t,link=r.dc[k],r.dl[k]; local v=''
+  if a then
+   if k=='name' and a.class then
+    local tags={Boss='|cffffbf75[B]|r ',Trash='|cffb5b5b5[T]|r ',Rare='|cffc9a5ff[R]|r ',Unclassified='|cff999999[?]|r '}
+    v=(tags[a.class] or '')..a.name..(a.reference and ' |cff999999*|r' or '')
+   elseif k=='market' or k=='vendor' then v=dungeonMoney(a[k])
+   elseif numericKey(k) then v=dungeonNumber(a[k])
+   elseif k=='source' then v=a.source or '|cff888888No observed drops|r'
+   else v=a[k] or '' end
+  end
+  t:SetText(v); t:SetShown(a~=nil); link.result=a; link:SetShown(a~=nil)
+ end
+end
+local function drawOutdoorRow(r,a)
+ if r.layout then for _,t in pairs(r.dc) do t:Hide() end; for _,l in pairs(r.dl) do l.result=nil; l:Hide() end; r.layout=nil end
+ for _,t in ipairs(r) do t:Show() end
+ r[1]:SetText(a and a.name or ''); r[2]:SetText(a and (a.zone..' / '..a.source) or '')
+ r[3]:SetText(a and (a.price>0 and coin(a.price) or '--') or ''); r[4]:SetText(a and a.qty or '')
+ r.link.result=a and a.creature and (selected=='Monsters' or a.gatherCategory) and a or nil; r.link:SetShown(not not r.link.result)
+end
 local offset,results=0,{}
-local filter='All'; local dungeonIndex=1; local dungeonNames={'All dungeons'}
+local dungeonIndex=1; local dungeonNames={'All dungeons'}
 local scroll=CreateFrame('Slider',nil,f); scroll:SetOrientation('VERTICAL'); scroll:SetPoint('TOPLEFT',730,-273); scroll:SetSize(16,310); scroll:SetMinMaxValues(0,1); scroll:SetValueStep(1); scroll:SetObeyStepOnDrag(true); scroll:SetThumbTexture('Interface\\Buttons\\UI-ScrollBar-Knob'); scroll:GetThumbTexture():SetSize(16,24)
-local count=text(16,-218,210,25,'','GameFontHighlightSmall')
-local dungeonButton=CreateFrame('Button',nil,f,'UIPanelButtonTemplate'); dungeonButton:SetPoint('TOPLEFT',230,-218); dungeonButton:SetSize(270,25)
-local filterButton=CreateFrame('Button',nil,f,'UIPanelButtonTemplate'); filterButton:SetPoint('TOPLEFT',505,-218); filterButton:SetSize(220,25)
+local count=text(16,-218,155,25,'','GameFontHighlightSmall')
+local dungeonButton=CreateFrame('Button',nil,f,'UIPanelButtonTemplate'); dungeonButton:SetPoint('TOPLEFT',120,-218); dungeonButton:SetSize(190,25)
+local filterButton=CreateFrame('Button',nil,f,'UIPanelButtonTemplate'); filterButton:SetPoint('TOPLEFT',314,-218); filterButton:SetSize(106,25)
+local viewButton=CreateFrame('Button',nil,f,'UIPanelButtonTemplate'); viewButton:SetPoint('TOPLEFT',424,-218); viewButton:SetSize(148,25)
+dUI.search=CreateFrame('EditBox',nil,f,'InputBoxTemplate'); dUI.search:SetPoint('TOPLEFT',580,-218); dUI.search:SetSize(146,25); dUI.search:SetAutoFocus(false); dUI.search:SetMaxLetters(100)
+dUI.hint=dUI.search:CreateFontString(nil,'OVERLAY','GameFontDisableSmall'); dUI.hint:SetPoint('LEFT',7,0); dUI.hint:SetText('Search...')
+dUI.itemButton=CreateFrame('Button',nil,f,'UIPanelButtonTemplate'); dUI.itemButton:SetPoint('TOPLEFT',170,-145); dUI.itemButton:SetSize(133,26)
+dUI.refButton=CreateFrame('Button',nil,f,'UIPanelButtonTemplate'); dUI.refButton:SetPoint('TOPLEFT',456,-145); dUI.refButton:SetSize(116,26)
+dUI.search:Hide(); dUI.itemButton:Hide(); dUI.refButton:Hide()
 local function visibleRows() return math.max(1,math.floor((f:GetHeight()-313)/26)) end
 local function draw()
  local n=visibleRows(); for i=#rows+1,n do makeAdvisorRow(i) end
  for i,r in ipairs(rows) do
   local a=i<=n and results[offset+i] or nil; r.bg:SetShown(i<=n)
-  r[1]:SetText(a and a.name or ''); r[2]:SetText(a and (a.zone..' / '..a.source) or '')
-  r[3]:SetText(a and (a.price>0 and coin(a.price) or '--') or ''); r[4]:SetText(a and a.qty or '')
-  r.link.result=a and a.creature and (selected=='Monsters' or a.gatherCategory) and a or nil; r.link:SetShown(not not r.link.result)
+  if selected=='Dungeons' then drawDungeonRow(r,a) else drawOutdoorRow(r,a) end
  end
  count:SetText(#results>0 and (offset+1)..'-'..math.min(offset+visibleRows(),#results)..' / '..#results..' results' or '0 results')
 end
@@ -115,99 +239,128 @@ local function display(out)
 end
 local filters={'All','Equipment','Trade Goods','Other Loot','Unknown'}
 local function itemCategory(id)
- if not C_Item.GetItemInfoInstant then return 'Unknown' end
+ if not C_Item or not C_Item.GetItemInfoInstant then return 'Unknown' end
  local ok,_,_,_,_,_,class=pcall(C_Item.GetItemInfoInstant,id)
  if not ok or not public(class) or type(class)~='number' then return 'Unknown' end
  if class==2 or class==4 then return 'Equipment' end
  if class==7 then return 'Trade Goods' end
  return 'Other Loot'
 end
- dungeonButton:SetScript('OnClick',function() dungeonIndex=dungeonIndex%#dungeonNames+1; update() end)
- filterButton:SetScript('OnClick',function() local i=1; for j,v in ipairs(filters) do if v==filter then i=j end end; filter=filters[i%#filters+1]; update() end)
--- Read existing receipt sessions and GUID-confirmed map observations only.
--- A matching item and visit interval are required; ambiguous visits are excluded.
-local function dungeonMonsterRows(resources)
- local sessions=MurphysDungeonDB and MurphysDungeonDB.sessions or {}
- local eligible,by={},{}
- for _,a in ipairs(resources) do
-  eligible[a.zone]=eligible[a.zone] or {}; eligible[a.zone][a.id]=a
+local creatureFilters={'All','Boss','Trash','Rare','Unclassified'}
+local function pick(button,options,current,fn,label)
+ -- Modern menu where available; the existing cycle control is a safe fallback.
+ if MenuUtil and MenuUtil.CreateContextMenu and not (InCombatLockdown and InCombatLockdown()) then
+  local ok=pcall(MenuUtil.CreateContextMenu,button,function(_,root)
+   for _,v in ipairs(options) do local choice=v; root:CreateRadio(label and label(choice) or choice,function() return current==choice end,function() fn(choice) end) end
+  end)
+  if ok then return end
  end
- for _,r in ipairs(MurphysMapDB and MurphysMapDB.observations or {}) do
-  if (r.kind=='Creature' or r.kind=='Vehicle') and r.confidence=='guid' and type(r.name)=='string' and type(r.time)=='number' then
-   local visit,ambiguous
-   for _,v in ipairs(sessions) do
-    if type(v.started)=='number' and type(v.last)=='number' and r.time>=v.started and r.time<=v.last then
-     if visit then ambiguous=true; break end
-     visit=v
-    end
-   end
-   if visit and not ambiguous and eligible[visit.name] then
-    for _,it in ipairs(r.items or {}) do
-     local a=eligible[visit.name][it.id]
-     if a and visit.items and visit.items[it.id] and type(it.quantity)=='number' and it.quantity>0 then
-      local key=visit.name..'\031'..r.name..'\031'..tostring(it.id)
-      local b=by[key]
-      if not b then
-       b={name=r.name,zone=visit.name,source=a.name,id=it.id,price=a.price,qty=0}; by[key]=b
-      end
-      b.qty=b.qty+it.quantity
-     end
-    end
-   end
-  end
- end
- local out={}; for _,a in pairs(by) do out[#out+1]=a end
- return out
+ local i=1; for j,v in ipairs(options) do if v==current then i=j; break end end; fn(options[i%#options+1])
+end
+dungeonButton:SetScript('OnClick',function(self) pick(self,dungeonNames,dungeonNames[dungeonIndex],function(v) for i,n in ipairs(dungeonNames) do if n==v then dungeonIndex=i; break end end; update() end) end)
+filterButton:SetScript('OnClick',function(self) if creatureMode() then pick(self,creatureFilters,dUI.kind,function(v) dUI.kind=v; update() end,function(v) return v=='All' and 'All creatures' or v end) end end)
+viewButton:SetScript('OnClick',function(self) pick(self,dungeonViews,dungeonView,function(v) dungeonView=v; sortKey=nil; descending=true; update() end) end)
+dUI.itemButton:SetScript('OnClick',function(self) pick(self,filters,dUI.itemFilter,function(v) dUI.itemFilter=v; update() end) end)
+dUI.refButton:SetScript('OnClick',function() dUI.refs=not dUI.refs; update() end)
+dUI.search:SetScript('OnTextChanged',function(self) dUI.query=self:GetText():lower(); dUI.hint:SetShown(dUI.query==''); if update and selected=='Dungeons' then update() end end)
+dUI.search:SetScript('OnEscapePressed',function(self) self:ClearFocus() end)
+dUI.search:SetScript('OnEnterPressed',function(self) self:ClearFocus() end)
+dUI.inspectItem=function(v)
+ dungeonIndex=1; dungeonView='By item'; dUI.kind='All'; dUI.itemFilter='All'; sortKey=nil; descending=true
+ dUI.search:SetText(tostring(v.id)); update(); dUI.search:ClearFocus()
 end
 local buttons={}
 update=function()
  for _,r in ipairs(rows) do for _,cell in ipairs(r) do cell:SetText('') end end
  empty:SetText('')
  for name,b in pairs(buttons) do if name==selected then b:LockHighlight() else b:UnlockHighlight() end end
- dungeonButton:SetShown(selected=='Dungeons'); filterButton:SetShown(selected=='Dungeons')
- local monsterMode=selected=='Dungeons' and dungeonNameMode>=3
- headers.name.label=(selected=='Monsters' or monsterMode) and 'Monster' or 'Resource'
- if selected=='Monsters' then headers.name.label='Creature' end
- headers.zone.label=(selected=='Monsters' or monsterMode) and 'Zone / known drop' or 'Zone / source'
- headers.price.label=selected=='Dungeons' and 'Value/unit' or 'Market/unit'
- local effective=sortKey or (selected=='Dungeons' and 'total' or 'price')
- for k,h in pairs(headers) do h.text:SetText(h.label..(effective==k and (descending and ' v' or ' ^') or '')) end
- if selected=='Dungeons' then
-  local all=MurphysDungeonAdvice(); local old=dungeonNames[dungeonIndex]; dungeonNames={'All dungeons'}; local names={}; for _,a in ipairs(all) do names[a.zone]=true end
-  local ordered={}; for n in pairs(names) do ordered[#ordered+1]=n end; table.sort(ordered); for _,n in ipairs(ordered) do dungeonNames[#dungeonNames+1]=n end
+ local inDungeon=selected=='Dungeons'
+ dungeonButton:SetShown(inDungeon); filterButton:SetShown(inDungeon); viewButton:SetShown(inDungeon)
+ dUI.search:SetShown(inDungeon); dUI.itemButton:SetShown(inDungeon); dUI.refButton:SetShown(inDungeon and creatureMode()); count:SetWidth(inDungeon and 101 or 155)
+ if not inDungeon then dUI.search:ClearFocus() end
+ if inDungeon then
+  local cm=creatureMode(); local roster=dungeonView=='Creature roster'; local rolls=dungeonView=='Group rolls'
+  local effective=sortKey or (dungeonView=='By item' and 'source' or 'name'); local desc=sortKey and descending or false
+  local valid=false; for _,c in ipairs(dungeonLayouts[dungeonView]) do if c[1]==effective then valid=true end end
+  if not valid then sortKey=nil; effective='name'; desc=false end
+  dungeonHeaderLayout(true,effective,desc)
+  local all=roster and MurphysDungeonCreatureAdvice(dUI.refs) or cm and MurphysDungeonMonsterAdvice(dUI.refs) or rolls and MurphysDungeonRollAdvice() or MurphysDungeonAdvice()
+  local old=dungeonNames[dungeonIndex]; dungeonNames={'All dungeons'}
+  local ordered={}; for n in pairs(MurphysDungeonNames()) do ordered[#ordered+1]=n end; table.sort(ordered); for _,n in ipairs(ordered) do dungeonNames[#dungeonNames+1]=n end
   dungeonIndex=1; for i,n in ipairs(dungeonNames) do if n==old then dungeonIndex=i end end
-  dungeonButton:SetText(dungeonNames[dungeonIndex]); filterButton:SetText(filter)
-  local out={}; for _,a in ipairs(all) do if (dungeonIndex==1 or a.zone==dungeonNames[dungeonIndex]) and (filter=='All' or itemCategory(a.id)==filter) then out[#out+1]=a end end
-  if monsterMode then out=dungeonMonsterRows(out) end
-  sortRows(out,effective,descending)
-  status:SetText(#out>0 and ('Recorded dungeon loot, sorted by '..(sortKey and headers[sortKey].label or 'observed total value')..'.') or 'No dungeon loot recorded yet.')
-  if monsterMode then
-   status:SetText(#out>0 and 'Recorded monster drops. Click Monster to cycle sorting.' or 'No matched monster observations for these visits.')
-   if #out==0 then empty:SetText('No GUID-confirmed monster drops match these filters.') end
-  elseif #out==0 then empty:SetText('No recorded items match these filters.') end
-  display(out)
-  return
+  dungeonButton:SetText(dungeonNames[dungeonIndex]); filterButton:SetText(dUI.kind=='All' and 'All creatures' or dUI.kind); filterButton:SetEnabled(cm)
+  viewButton:SetText(dungeonView); dUI.itemButton:SetText(dUI.itemFilter=='All' and 'All item types' or dUI.itemFilter); dUI.refButton:SetText(dUI.refs and 'Refs: On' or 'Refs: Off')
+  dUI.itemButton:SetEnabled(not roster)
+  local function search(a)
+   local q=dUI.query; if q=='' then return true end
+   if q:match('^%d+$') then
+    if tostring(a.id)==q or tostring(a.npc)==q then return true end
+    if a.drops then for _,r in pairs(a.drops) do if tostring(r.id)==q then return true end end end
+    return false
+   end
+   for _,v in ipairs({a.name,a.zone,a.source or '',tostring(a.npc or ''),tostring(a.id or '')}) do if v:lower():find(q,1,true) then return true end end
+   if a.drops then for _,r in pairs(a.drops) do if r.source:lower():find(q,1,true) or tostring(r.id):find(q,1,true) then return true end end end
+   return false
+  end
+  local out={}; for _,a in ipairs(all) do
+   if (dungeonIndex==1 or a.zone==dungeonNames[dungeonIndex]) and (not cm or dUI.kind=='All' or a.class==dUI.kind) and (roster or dUI.itemFilter=='All' or (a.id and itemCategory(a.id)==dUI.itemFilter)) and search(a) then out[#out+1]=a end
+  end
+  dungeonSort(out,effective,desc)
+  if cm then
+   status:SetText('Dungeon research | [B] Boss  [T] Trash  [R] Rare  [?] Unknown\n* = reference only. Click a creature or dungeon to open its entrance.')
+   footer:SetText('Seen = item quantity. Kills = recorded defeats (not historical totals). -- = unknown. Prices per item.')
+  elseif rolls then status:SetText('Observed group roll offers; source and winner are not inferred. Counts are separate from personal loot.'); footer:SetText('Rolls = offers observed, not items won. Market and vendor prices are independent.')
+  else status:SetText('Personal loot receipts; saved auction medians and vendor sell prices are separate.'); footer:SetText('Looted = personal receipts. Market asking prices are not sale proceeds.') end
+  if #out==0 then empty:SetText('No records match these filters. /mdungeon status for capture diagnostics.') end
+  display(out); return
  end
+ dungeonHeaderLayout(false,nil,false)
+ headers.name.label=selected=='Monsters' and 'Monster' or 'Resource'
+ headers.zone.label=selected=='Monsters' and 'Zone / known drop' or 'Zone / source'
+ headers.price.label='Market/unit'; headers.qty.label='Looted'
+ local effective=sortKey or 'price'; local desc=descending
+ if not sortKey then desc=true end
+ for k,h in pairs(headers) do h.text:SetText(h.label..(effective==k and (desc and ' v' or ' ^') or '')) end
+ footer:SetText('Market asking prices, not guaranteed profit. No farming-time estimates.')
  local market=MurphysMarketDB; local key=GetRealmName()..' / '..(UnitFactionGroup('player') or 'Unknown'); local snap=market and market.markets and market.markets[key]; local prices=snap and snap.items or {}; local by={}
  for _,r in ipairs(MurphysMapDB and MurphysMapDB.observations or {}) do
   local cat=r.category or r.kind
   if not r.instance and r.mapID then for _,it in ipairs(r.items or {}) do
    local include=(selected=='Herbs' and cat=='Herbalism') or (selected=='Mining' and cat=='Mining') or (selected=='Monsters' and (r.kind=='Creature' or r.kind=='Vehicle' or cat=='Creature'))
-   if selected=='Trade Goods' and C_Item.GetItemInfoInstant then local ok,_,_,_,_,_,class=pcall(C_Item.GetItemInfoInstant,it.id); include=ok and public(class) and class==7 end
+   if selected=='Trade Goods' and C_Item and C_Item.GetItemInfoInstant then local ok,_,_,_,_,_,class=pcall(C_Item.GetItemInfoInstant,it.id); include=ok and public(class) and class==7 end
    local p=prices[it.id]; p=p and p.medianBuyout
-   if include and type(p)=='number' and p>0 and p<math.huge and type(it.quantity)=='number' and it.quantity>0 then
+   if include and type(it.quantity)=='number' and it.quantity>0 then
+    local value=type(p)=='number' and p>0 and p<math.huge and math.floor(p+.5) or 0
     local k=tostring(it.id)..':'..tostring(r.mapID)..':'..tostring(r.name); local a=by[k]
-    if not a then local m=C_Map.GetMapInfo(r.mapID); a={name=it.name or ('Item '..it.id),zone=m and m.name or ('Map '..r.mapID),source=r.name or 'Unknown',mapID=r.mapID,creature=r.name,id=it.id,gatherCategory=(selected=='Mining' or selected=='Herbs') and cat or nil,price=math.floor(p+.5),qty=0}; by[k]=a end
+    if not a then local m=C_Map.GetMapInfo(r.mapID); a={name=it.name or ('Item '..it.id),zone=m and m.name or ('Map '..r.mapID),source=r.name or 'Unknown',mapID=r.mapID,creature=r.name,id=it.id,gatherCategory=(selected=='Mining' or selected=='Herbs') and cat or nil,price=value,qty=0}; by[k]=a end
     a.qty=a.qty+it.quantity
    end
   end end
  end
- local out={}; for _,a in pairs(by) do if selected=='Monsters' then a.name,a.source=a.source,a.name end; out[#out+1]=a end; sortRows(out,'price',true)
- status:SetText(#out>0 and ((selected=='Monsters' and 'Hunt ' or 'Investigate ')..out[1].name..' in '..out[1].zone..'.') or 'No priced personal discoveries in this category.')
- sortRows(out,effective,descending)
+ local out={}; for _,a in pairs(by) do if selected=='Monsters' then a.name,a.source=a.source,a.name end; out[#out+1]=a end
+ status:SetText(#out>0 and ('Personal discoveries in this category. Unpriced observations remain visible.') or 'No personal discoveries in this category.')
+ sortRows(out,effective,desc)
  display(out)
 end
-for i,s in ipairs({'Herbs','Mining','Trade Goods','Monsters','Dungeons'}) do local b=CreateFrame('Button',nil,f,'UIPanelButtonTemplate'); b:SetPoint('TOPLEFT',12+(i-1)*148,-181); b:SetSize(144,26); b:SetText(s); buttons[s]=b; b:SetScript('OnClick',function() selected=s; if s=='Dungeons' and dungeonNameMode>0 and sortKey=='name' then descending=dungeonNameMode%2==0 end; update() end) end
+for i,s in ipairs({'Herbs','Mining','Trade Goods','Monsters','Dungeons'}) do local b=CreateFrame('Button',nil,f,'UIPanelButtonTemplate'); b:SetPoint('TOPLEFT',12+(i-1)*148,-181); b:SetSize(144,26); b:SetText(s); buttons[s]=b; b:SetScript('OnClick',function() if selected~=s then sortKey=nil; descending=true end; selected=s; update() end) end
+
+-- Coalesce loot updates; do not refresh hidden windows or change scroll on every event.
+local dungeonDirty=false
+local function refreshDungeonIfVisible()
+ if not dungeonDirty then return end
+ if InCombatLockdown and InCombatLockdown() then return end
+ dungeonDirty=false
+ if f:IsShown() and selected=='Dungeons' then
+  local prior=offset; update(); scroll:SetValue(math.min(prior,math.max(0,#results-visibleRows())))
+ end
+end
+function MurphysAdvisorDungeonChanged()
+ if not f:IsShown() or selected~='Dungeons' or dungeonDirty then return end
+ dungeonDirty=true
+ if C_Timer and C_Timer.After then C_Timer.After(.25,refreshDungeonIfVisible) else refreshDungeonIfVisible() end
+end
+local itemEvents=CreateFrame('Frame'); itemEvents:RegisterEvent('GET_ITEM_INFO_RECEIVED'); itemEvents:RegisterEvent('PLAYER_REGEN_ENABLED')
+itemEvents:SetScript('OnEvent',function(_,event) if event=='PLAYER_REGEN_ENABLED' then refreshDungeonIfVisible() else MurphysAdvisorDungeonChanged() end end)
 
 
 -- Potential Profits: snapshot-only, manual purchase and copy.

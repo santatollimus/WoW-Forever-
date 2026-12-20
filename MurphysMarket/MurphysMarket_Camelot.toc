@@ -1,0 +1,18 @@
+## Interface: 16001
+## Title: Murphy's Market
+## Notes: Personal Auction House snapshots
+## Version: 0.1.76 (Map 0.0.21, Bags 0.0.54, Advisor 0.0.31, Bank 0.0.13, Loot 0.0.8, Dungeon 0.0.4)
+## OptionalDeps: QuestieDB
+## SavedVariables: MurphysMarketDB, MurphysMapDB, MurphysBagsDB, MurphysDungeonDB
+MurphysMarket.lua
+MurphysMap.lua
+MurphysWindow.lua
+MurphysCategories.lua
+MurphysBags.lua
+MurphysDungeonReference.lua
+MurphysDungeon.lua
+MurphysAdvisor.lua
+
+MurphysBank.lua
+
+MurphysLoot.lua
