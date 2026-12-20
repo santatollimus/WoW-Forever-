@@ -1,7 +1,5 @@
 <div align="center">
 
-<img src="SparkleButt/Media/dragon.png" width="190" alt="SparkleButt, the green dragon companion" />
-
 # ✦ WoW Forever ✦
 
 ### More world. Less interface.
