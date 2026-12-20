@@ -2,7 +2,7 @@
 ## Title: SparkleButt
 ## Notes: Emerald Whelpling navigation, target range, and integrated unit-only SparkleRadar with quest indicator and Radar toggle
 ## Author: Santa Nicholas and Murphy
-## Version: 0.6.95
+## Version: 0.7.3
 ## Dependencies: StarfallTrail
 ## OptionalDeps: Questie, ABR
 ## SavedVariables: SparkleButtDB
@@ -15,6 +15,5 @@ SparkleBag.lua
 SparkleWand.lua
 SparkleSilence.lua
 SparklePanel.lua
-SparkleNameplates.lua
 SparkleCommentary.lua
 SparkleMana.lua

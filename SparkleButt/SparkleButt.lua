@@ -1,4 +1,4 @@
--- SparkleButt v0.6.79: Warrior item range bands + public Starfall Trail API.
+-- SparkleButt v0.7.3: Druid and Warrior range bands + public Starfall Trail API.
 -- Reads navigation only through Starfall Trail's documented public API.
 local ADDON = ...
 local MEDIA = "Interface\\AddOns\\SparkleButt\\Media\\"
@@ -7,7 +7,7 @@ local PI2 = math.pi * 2
 local floor, abs, min, max = math.floor, math.abs, math.min, math.max
 local sin, cos, exp = math.sin, math.cos, math.exp
 local defaults = { enabled=true, mode="3d", scale=1, displayID=WHELP_DISPLAY, appearanceTint={0.12,1,0.22},
-    compass=true, chase=true, ahead=12, lift=3, reverse=false, test=false, x=0, y=-110, burst=true, smooth=5, chaseSmooth=7, selectorX=-18, selectorY=-145, selectorVisible=true, faceTurns=true, faceFlip=false, faceEase=7, petSide="right", autoMode=false, textPosition="off" }
+    compass=true, chase=true, ahead=12, lift=3, reverse=false, test=false, x=0, y=-110, burst=true, smooth=5, chaseSmooth=7, selectorX=-18, selectorY=-145, selectorVisible=true, faceTurns=true, faceFlip=false, faceEase=7, petSide="right", autoMode=false, rangeAura=true, rangeOpacity=70 }
 local db, holder, sprite, model, sparks, burstSparks, emeraldHalo, driver
 local clock, ticker, bearingX, lastSide = 0, 0, 0, 1
 local alignedFor, wasAligned, lastBurst, burstStarted = 0, false, -20, -20
@@ -27,8 +27,8 @@ local flightTransition=nil -- purely visual, never used as arrival detection
 local commentaryPet=false
 local commentaryReturning=false
 local corpseRun=false -- temporary visual-only suspension; never changes saved navigation mode
-local selector, modeButtons, distanceLabel, textButton, wardrobeButton, snackButton
-local UpdateTextUI
+local selector, modeButtons, rangeButton, wardrobeButton, snackButton
+local UpdateRangeUI
 local snack=nil -- temporary, visual-only interaction; navigation mode is preserved
 local snackHearts, snackTreat
 -- Celebration state is based on confirmed Starfall arrival, never screen visibility.
@@ -130,14 +130,23 @@ local function SafeRange(func, ...)
     if type(val)=="number" then return val~=0 end
     return nil
 end
--- Warrior range probes use client spell metadata, never hardcoded yard caps.
+-- Class range probes use client spell metadata, never hardcoded spell yard caps.
 -- Action slots are optional fallbacks; no actions are executed.
 local warriorRangeNames={"Heroic Strike","Rend","Sunder Armor","Hamstring","Revenge",
     "Shield Bash","Mocking Blow","Taunt","Charge","Intercept","Throw","Shoot",
     "Shoot Bow","Shoot Gun","Shoot Crossbow"}
-local warriorRangeSet={}
-for _,name in ipairs(warriorRangeNames) do warriorRangeSet[name]=true end
-local warriorSlots, warriorSlotsAt={},-100
+-- These are hostile-target checks, not healing/buff spells. Unknown ranks,
+-- unavailable forms, and zero-range melee results are ignored.
+local druidRangeNames={"Wrath","Moonfire","Entangling Roots","Starfire","Faerie Fire",
+    "Faerie Fire (Feral)","Insect Swarm","Feral Charge","Growl","Bash","Maul","Claw","Rake","Rip"}
+local rangeNames={WARRIOR=warriorRangeNames,DRUID=druidRangeNames}
+local rangeSets={}
+for class,names in pairs(rangeNames) do
+    local set={}
+    for _,name in ipairs(names) do set[name]=true end
+    rangeSets[class]=set
+end
+local rangeSlots, rangeSlotsAt, rangeSlotsClass={},-100,nil
 local function RangeReadable(v)
     return not (type(issecretvalue)=="function" and issecretvalue(v))
 end
@@ -174,30 +183,47 @@ local function RangeSpellKnown(id)
     if v~=nil then return v end
     return SafeRange(IsSpellKnown,id)
 end
-local function WarriorActionSlots()
-    if clock-warriorSlotsAt<1.5 then return warriorSlots end
-    warriorSlotsAt=clock
-    warriorSlots={}
+local function ClassActionSlots(class)
+    if rangeSlotsClass==class and clock-rangeSlotsAt<1.5 then return rangeSlots end
+    rangeSlotsAt=clock
+    rangeSlotsClass=class
+    rangeSlots={}
+    local set=rangeSets[class] or {}
     local infoFn=GetActionInfo or (C_ActionBar and C_ActionBar.GetActionInfo)
-    if type(infoFn)~="function" then return warriorSlots end
+    if type(infoFn)~="function" then return rangeSlots end
     -- Scan the standard slots at a low cadence; ignore macros/items.
     for slot=1,180 do
         local ok,kind,id=pcall(infoFn,slot)
         if ok and RangeReadable(kind) and kind=="spell" and RangeNumber(id) then
             local name,lo,hi,spellID=RangeSpellInfo(id)
-            if name and warriorRangeSet[name] then
-                local list=warriorSlots[name] or {}
+            if name and set[name] then
+                local list=rangeSlots[name] or {}
                 list[#list+1]={slot=slot,lo=lo,hi=hi,id=spellID or id}
-                warriorSlots[name]=list
+                rangeSlots[name]=list
             end
         end
     end
-    return warriorSlots
+    return rangeSlots
 end
-local function WarriorProbe(name,slots)
+local function ClassSpellProbe(name,slots,preferAction)
     local _,lo,hi,id=RangeSpellInfo(name)
     local v,source
-    if RangeSpellKnown(id)~=false then
+    local known=RangeSpellKnown(id)
+    local function fromAction()
+        for _,a in ipairs(slots[name] or {}) do
+            local result
+            if C_ActionBar then result=SafeRange(C_ActionBar.IsActionInRange,a.slot,"target") end
+            if result==nil then result=SafeRange(IsActionInRange,a.slot,"target") end
+            if result~=nil then return result,a.lo,a.hi,"action "..a.slot,true end
+        end
+    end
+    -- Druid forms and spell ranks may change; prefer the actual action slot
+    -- when it yields a public range result. Preserve Warrior's prior order.
+    if preferAction then
+        local result,a,b,src,learned=fromAction()
+        if result~=nil then return result,a,b,src,learned end
+    end
+    if known~=false then
         if C_Spell then
             if id then v=SafeRange(C_Spell.IsSpellInRange,id,"target") end
             if v==nil then v=SafeRange(C_Spell.IsSpellInRange,name,"target") end
@@ -205,22 +231,16 @@ local function WarriorProbe(name,slots)
         if v==nil then v=SafeRange(IsSpellInRange,name,"target") end
         if v~=nil then source="spell" end
     end
-    if v==nil then
-        for _,a in ipairs(slots[name] or {}) do
-            if C_ActionBar then v=SafeRange(C_ActionBar.IsActionInRange,a.slot,"target") end
-            if v==nil then v=SafeRange(IsActionInRange,a.slot,"target") end
-            if v~=nil then
-                lo,hi,source=a.lo,a.hi,"action "..a.slot
-                break
-            end
-        end
+    if v==nil and not preferAction then
+        local result,a,b,src,learned=fromAction()
+        if result~=nil then return result,a,b,src,learned end
     end
-    return v,lo,hi,source
+    return v,lo,hi,source,known
 end
-local function IsWarrior()
-    if type(UnitClass)~="function" then return false end
+local function PlayerClass()
+    if type(UnitClass)~="function" then return nil end
     local ok,_,token=pcall(UnitClass,"player")
-    return ok and RangeReadable(token) and token=="WARRIOR"
+    if ok and RangeReadable(token) and type(token)=="string" then return token end
 end
 -- Only vanilla-era items. Read range information; never use an item.
 -- Candidate thresholds from public range-check implementations; the Forever
@@ -242,7 +262,7 @@ local function WarriorItemProbe(id)
     end
     return SafeRange(C_Item.IsItemInRange,id,"target")
 end
-local function WarriorTargetRange(report)
+local function ClassTargetRange(class,report)
     local upper,lower,upperName,lowerName
     local function bound(v,hi,name)
         if v==true and (not upper or hi<upper) then upper,upperName=hi,name end
@@ -267,9 +287,10 @@ local function WarriorTargetRange(report)
         lower,upper,lowerName,upperName=nil,nil,nil,nil
     end
     local interact=SafeRange(CheckInteractDistance,"target",3)
-    local slots=WarriorActionSlots()
-    for _,name in ipairs(warriorRangeNames) do
-        local v,lo,hi,source=WarriorProbe(name,slots)
+    local slots=ClassActionSlots(class)
+    local spellLower,spellLowerName
+    for _,name in ipairs(rangeNames[class] or {}) do
+        local v,lo,hi,source,known=ClassSpellProbe(name,slots,class=="DRUID")
         local valid=RangeNumber(lo) and RangeNumber(hi) and hi>0 and lo<=hi
         if report then
             Say(name..": "..tostring(v).." ["..tostring(lo).."-"..tostring(hi).."] "..(source or "unavailable")..(valid and "" or " (ignored: no numeric range)"))
@@ -279,7 +300,15 @@ local function WarriorTargetRange(report)
         -- minimum-range check cannot establish an outer distance.
         if valid and v==true and (not lower or hi>lower) and (not upper or lo<=upper) then
             bound(true,hi,name)
+        elseif class=="DRUID" and valid and v==false and known==true and lo==0 then
+            -- Only learned, zero-minimum hostile spells can support a lower
+            -- bound. An unknown spell/form or minimum-range failure cannot.
+            if not spellLower or hi>spellLower then spellLower,spellLowerName=hi,name end
         end
+    end
+    if class=="DRUID" and spellLower and (not upper or spellLower<upper)
+        and (not lower or spellLower>lower) and interact~=true then
+        bound(false,spellLower,spellLowerName)
     end
     -- Interact is an approximate near-range check, not proof of melee reach.
     if interact==true and (not lower or lower<10) and (not upper or upper>=10) then
@@ -295,15 +324,16 @@ local function WarriorTargetRange(report)
         return label,r,g,b,upperName.." estimated range band"
     end
     if lower then return string.format("%g yd",lower),1,.30,.30,lowerName.." estimated outer range" end
-    return "? yd",.7,.7,.7,"no reliable warrior range data"
+    return "",1,1,1,"no reliable "..class:lower().." range data" -- no label instead of "? yd"
 end
 
 -- A range band is NOT an exact measurement. Only the validated distance
--- API supplies exact distance; fallback labels show the band threshold.
+-- API supplies exact distance; fallbacks return the band threshold.
 -- Existing colors distinguish in-range bands from outer-range warnings.
 local function SampleTargetRange()
     if SafeRange(UnitExists,"target")~=true or
        SafeRange(UnitIsDeadOrGhost,"player")==true or
+       SafeRange(UnitIsDeadOrGhost,"target")==true or
        SafeRange(UnitCanAttack,"player","target")~=true then
         return "",1,1,1,"no hostile target"
     end
@@ -320,7 +350,8 @@ local function SampleTargetRange()
             return string.format("%d yd",floor(yards+.5)),r,g,b,"exact API"
         end
     end
-    if IsWarrior() then return WarriorTargetRange(false) end
+    local class=PlayerClass()
+    if rangeNames[class] then return ClassTargetRange(class,false) end
     local function SpellRange(name)
         if C_Spell and type(C_Spell.IsSpellInRange)=="function" then
             local v=SafeRange(C_Spell.IsSpellInRange,name,"target")
@@ -335,7 +366,7 @@ local function SampleTargetRange()
     local frost=SpellRange("Frostbolt")
     if frost==true then return "30 yd",1,.84,.22,"Frostbolt in" end
     if frost==false then return "30 yd",1,.30,.30,"Frostbolt out" end
-    return "? yd",.7,.7,.7,"range unavailable"
+    return "",1,1,1,"range unavailable" -- no label instead of "? yd"
 end
 local function TargetDistanceText()
     local value=SampleTargetRange()
@@ -349,7 +380,7 @@ local nextSampleAt=0
 local function LogBand(force)
     local value,r,g,b,source=SampleTargetRange()
     if value=="" then
-        if force then Say("range: no hostile target") end
+        if force then Say("range: "..source) end
         lastBand=nil
         return
     end
@@ -359,6 +390,7 @@ local function LogBand(force)
         lastBand=key
     end
 end
+local rangeAura={alpha=0,nextAt=0,r=1,g=1,b=1,wanted=nil}
 local function DebugDistance()
     local function describe(v)
         if not RangeReadable(v) then return "<protected>" end
@@ -372,7 +404,7 @@ local function DebugDistance()
         if not ok then Say(label.." error/protected"); return end
         Say(label.." = "..describe(a)..", "..describe(b)..", "..describe(c))
     end
-    Say("text="..tostring(db and db.textPosition).." target="..tostring(UnitExists and UnitExists("target")))
+    Say("range aura="..tostring(db and db.rangeAura).." state="..tostring(rangeAura and rangeAura.wanted).." target="..tostring(UnitExists and UnitExists("target")))
     if not (UnitExists and UnitExists("target")) then return end
     Say("detected range label: "..TargetDistanceText())
     probe("UnitDistanceSquared", UnitDistanceSquared,"target")
@@ -384,47 +416,86 @@ local function DebugDistance()
         probe("C_Spell Frostbolt", C_Spell.IsSpellInRange,"Frostbolt","target")
     end
     probe("IsSpellInRange Frostbolt", IsSpellInRange,"Frostbolt","target")
-    if IsWarrior() then
-        warriorSlotsAt=-100
-        WarriorTargetRange(true)
+    local class=PlayerClass()
+    Say("Range class: "..tostring(class))
+    if rangeNames[class] then
+        rangeSlotsAt=-100
+        ClassTargetRange(class,true)
     end
 end
-local function RefreshDistanceLabel()
-    if not distanceLabel or not db then return end
-    if not db.enabled or db.textPosition=="off" then
-        distanceLabel:Hide(); return
-    end
-    -- Target range belongs to the nearby companion, not to the navigation
-    -- guide. Do not show the label in Chase or while in-flight to Pet.
-    -- A corpse run also suspends navigation, but is not a range-display state.
-    if (db.chase or db.compass) or flightTransition or corpseRun or commentaryPet then
-        distanceLabel:Hide(); return
-    end
-    local value,r,g,b=SampleTargetRange()
-    if value=="" then distanceLabel:Hide(); return end
-    distanceLabel:SetText(value)
-    distanceLabel:SetTextColor(r,g,b,1)
-    distanceLabel:Show()
-end
-local function SetTextPosition(pos)
-    if not db or not holder then return end
-    db.textPosition=pos
-    if distanceLabel then
-        distanceLabel:ClearAllPoints()
-        if pos=="above" then
-            distanceLabel:SetPoint("BOTTOM",holder,"TOP",0,0)
-        else
-            distanceLabel:SetPoint("TOP",holder,"BOTTOM",0,0)
+-- Range is shown by tinting SparkleButt's own aura, never as text. Same texture, same
+-- size: only the color changes. Facing your quest still brightens it, and the sparkles
+-- and arrival burst keep the companion's color. Works in every navigation mode.
+local RANGE_COLORS={
+    near={0.25,0.95,0.45}, -- in range
+    close={1,0.66,0.20},   -- a few steps away
+    far={0.95,0.22,0.20},  -- out of range
+}
+local ALMOST=10 -- yards beyond reach that still count as a few steps away
+local function ClassReach()
+    local class=PlayerClass()
+    if class=="WARRIOR" then return 10 end
+    local reach
+    if class=="DRUID" then
+        -- Client metadata, so range talents are included.
+        for _,name in ipairs({"Wrath","Moonfire"}) do
+            local _,_,hi=RangeSpellInfo(name)
+            if RangeNumber(hi) and hi>10 and (not reach or hi>reach) then reach=hi end
         end
     end
-    RefreshDistanceLabel()
-    if UpdateTextUI then UpdateTextUI() end
+    return reach or 30
 end
-local function CycleTextPosition()
-    if db.textPosition=="above" then SetTextPosition("below")
-    elseif db.textPosition=="below" then SetTextPosition("off")
-    else SetTextPosition("above") end
-    Say("Target text "..db.textPosition.." (/sb text cycles above/below/off)")
+-- "near", "close", "far", or nil when there is nothing to say.
+local function RangeState()
+    local value,_,_,_,source=SampleTargetRange()
+    local yards=tonumber(tostring(value):match("[%d%.]+"))
+    if not yards then return nil end
+    local reach=ClassReach()
+    if source:find("outer range",1,true) or source=="Frostbolt out" then
+        -- Only known to be farther than this band.
+        if yards>=reach then return "far" end
+        return nil
+    end
+    if yards<=reach then return "near" end
+    return yards<=reach+ALMOST and "close" or "far"
+end
+-- questAlpha: how bright the quest glow alone would make the aura right now.
+local function TintHalo(questAlpha)
+    if not emeraldHalo or not db then return end
+    if questAlpha then rangeAura.quest=questAlpha end
+    local tint=db.appearanceTint or {0.12,1,0.22}
+    local m=rangeAura.alpha
+    emeraldHalo:SetVertexColor(tint[1]+(rangeAura.r-tint[1])*m,tint[2]+(rangeAura.g-tint[2])*m,tint[3]+(rangeAura.b-tint[3])*m)
+    -- db.rangeOpacity (/sb range 1-100) sets the strength with a target; facing the quest
+    -- raises it by up to 44%. Without a target the quest glow is exactly as it was.
+    local quest=rangeAura.quest or 0
+    local ranged=min(1,(tonumber(db.rangeOpacity) or 70)/100*(1+0.44*quest/0.72))
+    emeraldHalo:SetAlpha(quest+(ranged-quest)*m)
+end
+local function UpdateRangeAura(dt)
+    if not db or not holder then return end
+    if clock>=rangeAura.nextAt then
+        rangeAura.nextAt=clock+0.12
+        rangeAura.wanted=db.enabled and db.rangeAura and not corpseRun and RangeState() or nil
+    end
+    local color=rangeAura.wanted and RANGE_COLORS[rangeAura.wanted]
+    if color then
+        -- Just appearing: start in the right color. Already visible: blend across.
+        local k=rangeAura.alpha<0.02 and 1 or 1-exp(-6*dt)
+        rangeAura.r=rangeAura.r+(color[1]-rangeAura.r)*k
+        rangeAura.g=rangeAura.g+(color[2]-rangeAura.g)*k
+        rangeAura.b=rangeAura.b+(color[3]-rangeAura.b)*k
+    end
+    rangeAura.alpha=rangeAura.alpha+((color and 1 or 0)-rangeAura.alpha)*(1-exp(-5*dt))
+    if rangeAura.alpha<0.005 and not color then rangeAura.alpha=0 end
+    TintHalo()
+end
+local function SetRangeAura(on)
+    if not db then return end
+    db.rangeAura=on and true or false
+    rangeAura.nextAt=0
+    if UpdateRangeUI then UpdateRangeUI() end
+    Say("Range aura "..(db.rangeAura and "on: green = in range, amber = a few steps away, red = too far." or "off."))
 end
 
 local function InitDB()
@@ -433,8 +504,10 @@ local function InitDB()
     if db.appearance=="wisp" or tonumber(db.displayID)==10045 then
         db.appearance="crimson"; db.displayID=6290; db.appearanceTint={1,.11,.13}; db.mode="3d"
     end
+    -- The old range text became the range aura; anyone who had it off keeps it off.
+    if db.rangeAura==nil and db.range067Initialized and db.textPosition=="off" then db.rangeAura=false end
+    db.range067Initialized=true
     for k,v in pairs(defaults) do if db[k]==nil then db[k]=v end end
-    if not db.range067Initialized then db.textPosition="above"; db.range067Initialized=true end
     -- One-time migration: retired Compass mode becomes Chase.
     -- Preserve Pet, Off, the selected Pet side and all custom settings.
     if not db.threeModeRelease then
@@ -834,14 +907,8 @@ local function Build()
     snackTreat:SetSize(12,12)
     snackTreat:SetPoint("CENTER")
     snackTreat:SetAlpha(0)
-    distanceLabel=holder:CreateFontString(nil,"OVERLAY","GameFontNormalLarge")
-    distanceLabel:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF",15,"OUTLINE")
-    distanceLabel:SetTextColor(1,0.94,0.38,1)
-    distanceLabel:SetShadowOffset(1,-1)
-    distanceLabel:SetShadowColor(0,0,0,0.9)
-    distanceLabel:SetSize(140,24)
-    distanceLabel:Hide()
-    SetTextPosition(db.textPosition)
+    holder.UpdateRangeAura=function(_,dt) UpdateRangeAura(dt) end
+    holder.TintHalo=function(_,questAlpha) TintHalo(questAlpha) end
     SetModel()
     Move(0)
     holder.zoomVisualScale=1
@@ -875,11 +942,8 @@ local function Build()
             collected=collected+1
             LogBand(false)
         end
-        -- Label update independent of the animation/early returns below.
-        if clock >= (self.nextTextTick or 0) then
-            self.nextTextTick=clock+0.12
-            RefreshDistanceLabel()
-        end
+        -- Range aura is independent of the animation/early returns below.
+        self:UpdateRangeAura(dt)
         -- A corpse run is not a navigation route. Suspend every chase/auto
         -- update until resurrection, but preserve the selected navigation mode.
         -- Only enter/leave this state on actual player life-state transitions.
@@ -942,7 +1006,6 @@ local function Build()
                 MoveProjected(px,py)
             end
             holder:SetAlpha(1); holder:Show()
-            if distanceLabel then distanceLabel:Hide() end
             if model and model.SetFacing then
                 local diff=(math.pi-modelFacing+math.pi)%PI2-math.pi
                 modelFacing=modelFacing+diff*(1-exp(-db.faceEase*dt))
@@ -1109,12 +1172,11 @@ local function Build()
             -- Azure needs a visible blue aura even when not facing the route; keep its existing hue.
             -- Other companions retain their original direction-driven halo behavior.
             local azureBaseHalo=(db.appearance=="azure" and shown) and 0.32 or 0
-            emeraldHalo:SetAlpha(db.burst and min(1,(azureBaseHalo+strength*0.72)*wardrobeGlowScale*appearanceGlowBoost) or 0)
+            self:TintHalo(db.burst and min(1,(azureBaseHalo+strength*0.72)*wardrobeGlowScale*appearanceGlowBoost) or 0)
             local sz=132+18*strength+7*sin(clock*3)
             emeraldHalo:SetSize(sz*self.zoomVisualScale,sz*self.zoomVisualScale)
         end
         local tint=db.appearanceTint or {0.12,1,0.22}
-        if emeraldHalo then emeraldHalo:SetVertexColor(tint[1],tint[2],tint[3]) end
         for i,t in ipairs(sparks) do
             t:SetVertexColor(min(1,tint[1]*0.85+0.18*strength),min(1,tint[2]*0.85+0.15*strength),min(1,tint[3]*0.85+0.15*strength))
             if db.burst then
@@ -1336,7 +1398,7 @@ local function Build()
 end
 
 
--- Wardrobe cycle above the existing selector: Auto, Chase, Pet, Target Range, Radar, Off, SparkleBag.
+-- Wardrobe cycle above the existing selector: Auto, Chase, Pet, Range Aura, Radar, Off, SparkleBag.
 -- Its position and selected mode are saved in SparkleButtDB.
 local buttonDefinitions = {
     { key="auto",    label="Auto",    rgb={0.18,0.44,0.82} },
@@ -1654,34 +1716,33 @@ local function BuildSelector()
         end
         modeButtons[i]=button
     end
-    textButton=CreateFrame("Button",nil,selector)
-    textButton:SetSize(18,18)
-    textButton:SetPoint("TOP",selector,"TOP",0,-7-4*21)
-    textButton:RegisterForClicks("LeftButtonUp")
-    textButton:RegisterForDrag("LeftButton","RightButton")
-    textButton:SetScript("OnMouseDown",function(self) self.didDrag=false end)
-    textButton:SetScript("OnDragStart",function(self) self.didDrag=true; selector:StartMoving() end)
-    textButton:SetScript("OnDragStop",function() SavePosition(selector) end)
-    textButton:SetScript("OnClick",function(self)
+    rangeButton=CreateFrame("Button",nil,selector)
+    rangeButton:SetSize(18,18)
+    rangeButton:SetPoint("TOP",selector,"TOP",0,-7-4*21)
+    rangeButton:RegisterForClicks("LeftButtonUp")
+    rangeButton:RegisterForDrag("LeftButton","RightButton")
+    rangeButton:SetScript("OnMouseDown",function(self) self.didDrag=false end)
+    rangeButton:SetScript("OnDragStart",function(self) self.didDrag=true; selector:StartMoving() end)
+    rangeButton:SetScript("OnDragStop",function() SavePosition(selector) end)
+    rangeButton:SetScript("OnClick",function(self)
         if self.didDrag then self.didDrag=false; return end
-        CycleTextPosition()
+        SetRangeAura(not db.rangeAura)
+        if GameTooltip:IsOwned(self) then self:GetScript("OnEnter")(self) end
     end)
-    textButton:SetScript("OnEnter",function(self)
+    rangeButton:SetScript("OnEnter",function(self)
         GameTooltip:SetOwner(self,"ANCHOR_LEFT")
-        GameTooltip:SetText("Target range: "..(db.textPosition or "off").." (click: above / below / off)",1,1,1)
+        GameTooltip:SetText("Range aura: "..(db.rangeAura and "on" or "off").." (click to toggle)",1,1,1)
+        GameTooltip:AddLine("Green: in range",0.25,0.95,0.45)
+        GameTooltip:AddLine("Amber: a few steps away",1,0.66,0.20)
+        GameTooltip:AddLine("Red: too far",0.95,0.22,0.20)
+        GameTooltip:AddLine("Opacity "..db.rangeOpacity.."% (/sb range 1-100)",0.8,0.8,0.8)
         GameTooltip:Show()
     end)
-    textButton:SetScript("OnLeave",function() GameTooltip:Hide() end)
-    textButton.disc=textButton:CreateTexture(nil,"ARTWORK")
-    textButton.disc:SetSize(9,9)
-    textButton.disc:SetPoint("CENTER")
-    textButton.disc:SetTexture(MEDIA.."mode_circle.tga")
-    textButton.top=textButton:CreateTexture(nil,"OVERLAY")
-    textButton.top:SetSize(9,4.5)
-    textButton.top:SetTexture(MEDIA.."mode_circle.tga")
-    textButton.bottom=textButton:CreateTexture(nil,"OVERLAY")
-    textButton.bottom:SetSize(9,4.5)
-    textButton.bottom:SetTexture(MEDIA.."mode_circle.tga")
+    rangeButton:SetScript("OnLeave",function() GameTooltip:Hide() end)
+    rangeButton.disc=rangeButton:CreateTexture(nil,"ARTWORK")
+    rangeButton.disc:SetSize(9,9)
+    rangeButton.disc:SetPoint("CENTER")
+    rangeButton.disc:SetTexture(MEDIA.."mode_circle.tga")
     UpdateModeUI()
 end
 UpdateModeUI=function()
@@ -1745,27 +1806,13 @@ UpdateModeUI=function()
             else b.disc:SetVertexColor(0.27,0.31,0.36,1) end
         end
     end
-    if UpdateTextUI then UpdateTextUI() end
+    if UpdateRangeUI then UpdateRangeUI() end
 end
 SparkleButtRefreshSelector=function() if UpdateModeUI then UpdateModeUI() end end
-UpdateTextUI=function()
-    if not textButton or not db then return end
-    local pos=db.textPosition or "off"
-    textButton.disc:SetVertexColor(0.27,0.31,0.36,1)
-    textButton.top:Hide(); textButton.bottom:Hide()
-    if pos=="above" then
-        textButton.top:ClearAllPoints()
-        textButton.top:SetPoint("TOP",textButton.disc,"TOP")
-        textButton.top:SetTexCoord(0,1,0,0.5)
-        textButton.top:SetVertexColor(1,0.82,0.22)
-        textButton.top:Show()
-    elseif pos=="below" then
-        textButton.bottom:ClearAllPoints()
-        textButton.bottom:SetPoint("BOTTOM",textButton.disc,"BOTTOM")
-        textButton.bottom:SetTexCoord(0,1,0.5,1)
-        textButton.bottom:SetVertexColor(1,0.82,0.22)
-        textButton.bottom:Show()
-    end
+UpdateRangeUI=function()
+    if not rangeButton or not db then return end
+    if db.rangeAura then rangeButton.disc:SetVertexColor(1,0.82,0.22,1)
+    else rangeButton.disc:SetVertexColor(0.27,0.31,0.36,1) end
 end
 
 local events=CreateFrame("Frame")
@@ -1797,7 +1844,7 @@ events:SetScript("OnEvent",function(_,event,name)
             if not db.chase then Move(0) end
         end
         UpdateRouteRequest()
-        Say("v0.6.79 Warrior item range bands + public Starfall Trail API ready. Click the top dot to cycle, or /sb wardrobe for the menu.")
+        Say("v0.7.3 Druid and Warrior range bands + public Starfall Trail API ready. Click the top dot to cycle, or /sb wardrobe for the menu.")
     end
 end)
 
@@ -1815,7 +1862,7 @@ SlashCmdList.SPARKLEBUTT=function(input)
         return
     end
     if cmd=="nameplates" then
-        if SparkleButtNameplatesOpen then SparkleButtNameplatesOpen() end
+        if ABR and ABR.nameplatesOpen then ABR.nameplatesOpen() else Say("Nameplate controls moved to ABR. Install ABR alpha.54 or later.") end
         return
     end
     if cmd=="commentary" then
@@ -1871,13 +1918,18 @@ SlashCmdList.SPARKLEBUTT=function(input)
         DebugDistance()
         return
     end
-    if cmd=="text" then
+    if cmd=="range" or cmd=="text" then -- "text" is the old name
         Build()
-        if arg=="above" or arg=="below" or arg=="off" then
-            SetTextPosition(arg); Say("Target text "..arg)
-        else
-            CycleTextPosition()
-        end
+        local n=tonumber((arg:gsub("^opacity%s*",""):gsub("%%$","")))
+        if n and n>0 then
+            db.rangeOpacity=max(1,min(100,floor(n+.5)))
+            if not db.rangeAura then SetRangeAura(true) end
+            Say("Range aura opacity "..db.rangeOpacity.."%. Target an enemy to see it.")
+        elseif n then SetRangeAura(false)
+        elseif arg=="opacity" then Say("Range aura opacity is "..db.rangeOpacity.."%. Change it with /sb range 1-100 (default is 70).")
+        elseif arg=="on" or arg=="above" or arg=="below" then SetRangeAura(true)
+        elseif arg=="off" then SetRangeAura(false)
+        else SetRangeAura(not db.rangeAura) end
         return
     end
     if cmd=="snack" then
@@ -1991,14 +2043,14 @@ SlashCmdList.SPARKLEBUTT=function(input)
         for k,v in pairs(defaults) do db[k]=v end
     elseif cmd=="status" then
         local angle,status=ReadStarfall()
-        Say("pet side="..tostring(db.petSide).." target text="..tostring(db.textPosition).." arrival glow="..tostring(arrivalGlowHeld).." snacks="..tostring(snackCount))
+        Say("pet side="..tostring(db.petSide).." range aura="..tostring(db.rangeAura).." ("..tostring(rangeAura.wanted or "no target").. ")".." arrival glow="..tostring(arrivalGlowHeld).." snacks="..tostring(snackCount))
         Say("model="..db.mode.." navigation="..(not db.enabled and "off" or db.autoMode and ((db.manualMode and "manual" or "auto")..(autoAtDestination and ":pet" or ":chase")) or db.chase and "chase" or "pet").." chaseease="..tostring(db.chaseSmooth).." facing="..tostring(db.faceTurns).." state="..tostring(lastStatus).." heading="..(angle and string.format("%.1f",angle*180/math.pi) or "none"))
         if model and model.GetDisplayInfo then Say("model display="..tostring(model:GetDisplayInfo())) end
         return
     else
         Say("Alt+left-click the world map to set a destination; /sb clear to cancel; /sb waypoint MAPID X Y manually.")
         Say("/sb wardrobe | /sb look emerald|crimson|azure|dark|bronze|sprite")
-        Say("/sb panel (positioning) | /sb silence [off|text|sound|status] | /sb radar on|off|status|reset | /sb text [above/below/off] | snack | auto | manual | chase | pet | petside left/right | status | off")
+        Say("/sb panel (positioning) | /sb silence [off|text|sound|status] | /sb radar on|off|status|reset | /sb range [on/off/1-100 opacity] | snack | auto | manual | chase | pet | petside left/right | status | off")
         return
     end
     snack=nil
