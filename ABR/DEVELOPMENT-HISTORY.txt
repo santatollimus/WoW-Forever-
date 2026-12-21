@@ -133,3 +133,5 @@ Also in alpha.100: the targeted party/player outline glows (soft gold fading out
 1.1.0-alpha.107: Save button beside the combat number slider: stores the size, applies it and reports what the game kept.
 
 1.1.0-alpha.108: Scrolls and Elixirs roll-out buttons on the campfire belt, left of the potions (Scrolls, Elixirs, potions, Munchies, Sippies). Click one: a column rolls out upward with every kind of scroll / elixir in your bags (consumable subclass 4 / 2, name as backup), with counts and cooldowns. Clicking an item uses it and rolls the column in. Toggling works in combat; lists rebuild out of combat. New file Flyouts.lua. In-game test required.
+
+1.1.0-alpha.109: Rank pages no longer make bag/pickup sounds on casts and reloads. They refill only when page 1, the chosen ranks, the known spells or the macros change (signature check), and game sound effects are muted for the instant a refill takes. /abr ranks fill and /abr ranks 2 N always refill.

@@ -268,12 +268,8 @@ local function macroOf(slot,id)
 end
 local function slotEmpty(slot) return A.safe(HasAction,slot)~=true end
 -- Fill pages 2 and 3. quiet=true skips chat unless something is wrong.
-function A.fillRanks(quiet)
+local function fillNow(quiet)
  local d=rdb()
- if not d.on or not active then return end
- if A.combat() then pending=true;return end
- pending=false
- if GetCursorInfo() then if not quiet then say('empty your cursor first') end;pending=true;return end
  local base={1,6,5} -- caster main bar, bottom left, bottom right
  local book=spellbookRanks()
  d.owned=type(d.owned)=='table' and d.owned or {}
@@ -336,6 +332,43 @@ function A.fillRanks(quiet)
   for _,f in ipairs(failed) do say('could not copy '..f..' from page 1. Tell Claude.') end
  end
 end
+-- Everything the pages are built from: page 1's 36 slots, the chosen ranks, the spells and
+-- macros you know. When it has not changed, the pages are left alone.
+local function signature()
+ local d=rdb()
+ local parts={tostring(d[2]),tostring(d[3])}
+ for _,pg in ipairs({1,6,5}) do
+  for i=1,12 do local kind,id=GetActionInfo((pg-1)*12+i);parts[#parts+1]=tostring(kind)..':'..tostring(A.public(id) and id or '?') end
+ end
+ local book=spellbookRanks();local names={}
+ for name,list in pairs(book) do local ids={} for _,e in ipairs(list) do ids[#ids+1]=e.id end;names[#names+1]=name..'='..table.concat(ids,',') end
+ table.sort(names);parts[#parts+1]=table.concat(names,';')
+ local g,c=0,0;if GetNumMacros then g,c=GetNumMacros() end;parts[#parts+1]=tostring(g)..'/'..tostring(c)
+ if GetMacroInfo then
+  local function add(i) local n,ic=GetMacroInfo(i);if n then parts[#parts+1]=tostring(n)..'#'..tostring(ic) end end
+  for i=1,g or 0 do add(i) end;for i=121,120+(c or 0) do add(i) end
+ end
+ return table.concat(parts,'|')
+end
+-- Picking up and placing actions makes the game's pickup sounds, so sound effects are
+-- muted while ABR fills, and filling only happens when something changed.
+function A.fillRanks(quiet,force)
+ local d=rdb()
+ if not d.on or not active then return end
+ if A.combat() then pending=true;return end
+ pending=false
+ if GetCursorInfo() then if not quiet then say('empty your cursor first') end;pending=true;return end
+ local sig=signature()
+ if not force and d.sig==sig then return end
+ local get=(C_CVar and C_CVar.GetCVar) or GetCVar;local set=(C_CVar and C_CVar.SetCVar) or SetCVar
+ local sfx=A.safe(get,'Sound_EnableSFX')
+ if sfx=='1' then pcall(set,'Sound_EnableSFX','0') end
+ local ok,err=pcall(fillNow,quiet)
+ ClearCursor()
+ if sfx=='1' then pcall(set,'Sound_EnableSFX','1') end
+ if not ok then say('could not fill the rank pages: '..tostring(err));return end
+ d.sig=signature() -- the pages themselves are not part of it, so this matches until something real changes
+end
 function A.ranksCommand(msg)
  local d=rdb()
  local a,b=msg:match('^ranks%s+(%d)%s+(%d+)$')
@@ -347,9 +380,9 @@ function A.ranksCommand(msg)
  elseif a then
   a,b=tonumber(a),tonumber(b)
   if a~=2 and a~=3 then say('only pages 2 and 3 can be set; page 1 is your own bars.');return end
-  d[a]=b;say('page '..a..' will use Rank '..b..'.');A.fillRanks()
+  d[a]=b;say('page '..a..' will use Rank '..b..'.');A.fillRanks(false,true)
   return
- elseif msg=='ranks fill' then A.fillRanks();return end
+ elseif msg=='ranks fill' then A.fillRanks(false,true);return end
  say('rank pages '..(d.on and 'ON' or 'OFF')..'. Page 1 = your bars, page 2 = Rank '..(d[2] or 2)..', page 3 = Rank '..(d[3] or 3)..'.')
  say('/abr ranks on|off, /abr ranks 2 5 (page 2 uses Rank 5), /abr ranks fill (refill now).')
 end

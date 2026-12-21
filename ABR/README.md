@@ -1,7 +1,7 @@
 # ABR | Core UI
 
 A configurable UI for WoW Forever (interface 16001): unit frames, party frames and active action
-bars, plus a set of small quality-of-life tools. Version 1.1.0-alpha.108 (alpha: expect rough edges).
+bars, plus a set of small quality-of-life tools. Version 1.1.0-alpha.109 (alpha: expect rough edges).
 
 ## Install
 Copy the `ABR` folder into `Interface/AddOns`, start the game, and type `/abr edit` to arrange your
