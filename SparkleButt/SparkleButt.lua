@@ -1,4 +1,4 @@
--- SparkleButt v0.7.3: Druid and Warrior range bands + public Starfall Trail API.
+-- SparkleButt v0.8.0: Druid and Warrior range bands + public Starfall Trail API.
 -- Reads navigation only through Starfall Trail's documented public API.
 local ADDON = ...
 local MEDIA = "Interface\\AddOns\\SparkleButt\\Media\\"
@@ -508,6 +508,7 @@ local function InitDB()
     if db.rangeAura==nil and db.range067Initialized and db.textPosition=="off" then db.rangeAura=false end
     db.range067Initialized=true
     for k,v in pairs(defaults) do if db[k]==nil then db[k]=v end end
+    if SparkleCamera then SparkleCamera.Init(db) end
     -- One-time migration: retired Compass mode becomes Chase.
     -- Preserve Pet, Off, the selected Pet side and all custom settings.
     if not db.threeModeRelease then
@@ -718,7 +719,13 @@ local function StartAutoFlight(kind, targetX, targetY)
     MoveProjected(x,y)
 end
 
-local function PetScreenPosition()
+-- Usually a fixed place on screen; with /sb ar, where his spot in the world appears.
+-- onScreen asks for the fixed place regardless (combat commentary must stay readable).
+local function PetScreenPosition(onScreen)
+    if not onScreen and SparkleCamera then
+        local x,y=SparkleCamera.Position()
+        if x then return x,y end
+    end
     return UIParent:GetWidth()/2+(db.petSide=="left" and -180 or 180),
            UIParent:GetHeight()/2-90
 end
@@ -922,6 +929,7 @@ local function Build()
             local ok,zoom=pcall(GetCameraZoom)
             if ok then target=CameraVisualTarget(zoom) end
         end
+        if self.arParked then target=target*SparkleCamera.scale end
         local nextScale=dt and (self.zoomVisualScale+(target-self.zoomVisualScale)*(1-exp(-12*dt))) or target
         if abs(nextScale-target)<0.001 then nextScale=target end
         if nextScale==self.zoomVisualScale then return end
@@ -936,6 +944,9 @@ local function Build()
         local self=holder
         dt=min(dt,0.1)
         clock=clock+dt
+        -- Estimate the camera every frame, whatever he is doing, so it is right when he parks.
+        if SparkleCamera then SparkleCamera.Update(dt) end
+        self.arParked=SparkleCamera and not db.compass and not snack and not commentaryPet and not corpseRun and SparkleCamera.Position()~=nil
         self:UpdateCameraVisualScale(dt)
         if collecting and clock>=nextSampleAt then
             nextSampleAt=clock+0.5
@@ -984,7 +995,7 @@ local function Build()
         -- Combat role uses the same screen-space flight easing as manual modes.
         local talkPet=db and db.enabled and not dead and SparkleCommentaryIsActive and SparkleCommentaryIsActive()
         if talkPet then
-            local px,py=PetScreenPosition()
+            local px,py=PetScreenPosition(true)
             if not commentaryPet then
                 commentaryPet=true; commentaryReturning=false
                 snack=nil; flightTransition=nil
@@ -1067,6 +1078,7 @@ local function Build()
         -- chase smoothing only for the brief flight between roles.
         if flightTransition then
             local t=flightTransition
+            if t.kind=="pet" and self.arParked then t.x1,t.y1=SparkleCamera.Position() end
             t.elapsed=min(t.duration,t.elapsed+dt)
             local p=t.elapsed/t.duration
             local eased=p*p*(3-2*p)
@@ -1082,6 +1094,10 @@ local function Build()
                     chaseTargetX,chaseTargetY=t.x1,t.y1
                 end
             end
+        end
+        if not flightTransition then
+            if self.arParked then MoveProjected(SparkleCamera.Position()); self.arMoved=true
+            elseif self.arMoved and not db.compass then self.arMoved=nil; Move(0) end
         end
         -- While dead, only finish the one-time return to Pet. Ignore changing
         -- world routes, projections, arrival notices, and quest retargeting.
@@ -1147,8 +1163,10 @@ local function Build()
             elseif not db.faceTurns then
                 desired=0 -- restore original camera-facing orientation
             end
+            -- In AR he keeps his heading in the world, so turning shows his side.
+            if self.arParked and not flightTransition and db.faceTurns then desired=SparkleCamera.Facing() end
             local diff=(desired-modelFacing+math.pi)%(PI2)-math.pi
-            modelFacing=modelFacing+diff*(1-exp(-db.faceEase*dt))
+            modelFacing=modelFacing+diff*(1-exp(-(self.arParked and 30 or db.faceEase)*dt))
             model:SetFacing(modelFacing)
         end
         local bob=5*sin(clock*2.2)
@@ -1844,7 +1862,7 @@ events:SetScript("OnEvent",function(_,event,name)
             if not db.chase then Move(0) end
         end
         UpdateRouteRequest()
-        Say("v0.7.3 Druid and Warrior range bands + public Starfall Trail API ready. Click the top dot to cycle, or /sb wardrobe for the menu.")
+        Say("v0.8.0 Druid and Warrior range bands + public Starfall Trail API ready. Click the top dot to cycle, or /sb wardrobe for the menu.")
     end
 end)
 
@@ -1930,6 +1948,11 @@ SlashCmdList.SPARKLEBUTT=function(input)
         elseif arg=="on" or arg=="above" or arg=="below" then SetRangeAura(true)
         elseif arg=="off" then SetRangeAura(false)
         else SetRangeAura(not db.rangeAura) end
+        return
+    end
+    if cmd=="ar" then
+        Build()
+        if SparkleCamera then SparkleCamera.Command(arg or "",Say) end
         return
     end
     if cmd=="snack" then
@@ -2050,7 +2073,7 @@ SlashCmdList.SPARKLEBUTT=function(input)
     else
         Say("Alt+left-click the world map to set a destination; /sb clear to cancel; /sb waypoint MAPID X Y manually.")
         Say("/sb wardrobe | /sb look emerald|crimson|azure|dark|bronze|sprite")
-        Say("/sb panel (positioning) | /sb silence [off|text|sound|status] | /sb radar on|off|status|reset | /sb range [on/off/1-100 opacity] | snack | auto | manual | chase | pet | petside left/right | status | off")
+        Say("/sb panel (positioning) | /sb silence [off|text|sound|status] | /sb radar on|off|status|reset | /sb range [on/off/1-100 opacity] | /sb ar [on/off/live/status] | snack | auto | manual | chase | pet | petside left/right | status | off")
         return
     end
     snack=nil
