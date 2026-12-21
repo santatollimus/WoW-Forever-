@@ -22,6 +22,7 @@ end
 local main={INVTYPE_WEAPON=true,INVTYPE_WEAPONMAINHAND=true,INVTYPE_2HWEAPON=true}
 local off={INVTYPE_WEAPON=true,INVTYPE_WEAPONOFFHAND=true,INVTYPE_SHIELD=true,INVTYPE_HOLDABLE=true}
 function A.equipmentMacro(k)
+ if A.rankMode and A.rankMode() then return nil end -- rank pages replace weapon swaps
  local d=db()[k]
  if type(d.main)~='number' then return nil end
  local l=loc(d.main)

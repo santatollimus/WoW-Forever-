@@ -8,8 +8,10 @@ local SIZE,GAP=36,4
 local FOOD,DRINK,HP,MP=1,2,3,4
 local buttons,info,pending={},{},{}
 local belt,leftward
+local scrolls,elixirs -- roll-out buttons from Flyouts.lua, left of the potions
 local level,queued,deferred
 local retries=0
+local fighting=false -- food and drink cannot be used in combat
 local kinds={
  [FOOD]={name='Munchies',frame='ABRMunchies',empty='Interface\\Icons\\INV_Misc_Food_15',none='No food you can use in your bags.'},
  [DRINK]={name='Sippies',frame='ABRSippies',empty='Interface\\Icons\\INV_Drink_07',none='No drinks you can use in your bags.'},
@@ -177,8 +179,10 @@ end
 local function draw(b)
  local e=b.entry
  local ready=e and e.count>0
+ -- Food and drink go dark in combat; potions stay usable.
+ local dark=(b.kind==FOOD or b.kind==DRINK) and (fighting or InCombatLockdown())
  b.icon:SetTexture(e and e.icon or kinds[b.kind].empty)
- b.icon:SetDesaturated(not ready);b.icon:SetAlpha(ready and 1 or .4)
+ b.icon:SetDesaturated(not ready or dark);b.icon:SetAlpha(ready and not dark and 1 or .4)
  b.count:SetText(ready and tostring(e.count) or '')
  cooldown(b)
  if GameTooltip:IsOwned(b) then b:GetScript('OnEnter')(b) end
@@ -224,9 +228,18 @@ function A.layoutMunchies(left)
  local food,drink,hp,mp=buttons[FOOD],buttons[DRINK],buttons[HP],buttons[MP]
  if not food or not drink or not hp or not mp or InCombatLockdown() then return end
  for _,b in ipairs(buttons) do b:ClearAllPoints() end
- -- Left to right: health potion, mana potion, Munchies, Sippies, on either side of the fire.
- if leftward then drink:SetPoint('RIGHT',belt,'LEFT',-GAP,0);food:SetPoint('RIGHT',drink,'LEFT',-GAP,0);mp:SetPoint('RIGHT',food,'LEFT',-GAP,0);hp:SetPoint('RIGHT',mp,'LEFT',-GAP,0)
- else hp:SetPoint('LEFT',belt,'RIGHT',GAP,0);mp:SetPoint('LEFT',hp,'RIGHT',GAP,0);food:SetPoint('LEFT',mp,'RIGHT',GAP,0);drink:SetPoint('LEFT',food,'RIGHT',GAP,0) end
+ if scrolls then scrolls:ClearAllPoints() end;if elixirs then elixirs:ClearAllPoints() end
+ -- Left to right: Scrolls, Elixirs, health potion, mana potion, Munchies, Sippies, on either side of the fire.
+ if leftward then
+  drink:SetPoint('RIGHT',belt,'LEFT',-GAP,0);food:SetPoint('RIGHT',drink,'LEFT',-GAP,0);mp:SetPoint('RIGHT',food,'LEFT',-GAP,0);hp:SetPoint('RIGHT',mp,'LEFT',-GAP,0)
+  if elixirs then elixirs:SetPoint('RIGHT',hp,'LEFT',-GAP,0) end
+  if scrolls then scrolls:SetPoint('RIGHT',elixirs or hp,'LEFT',-GAP,0) end
+ else
+  local first=belt
+  if scrolls then scrolls:SetPoint('LEFT',belt,'RIGHT',GAP,0);first=scrolls end
+  if elixirs then elixirs:SetPoint('LEFT',first,'RIGHT',GAP,0);first=elixirs end
+  hp:SetPoint('LEFT',first,'RIGHT',GAP,0);mp:SetPoint('LEFT',hp,'RIGHT',GAP,0);food:SetPoint('LEFT',mp,'RIGHT',GAP,0);drink:SetPoint('LEFT',food,'RIGHT',GAP,0)
+ end
 end
 local function tooltip(b)
  GameTooltip:SetOwner(b,'ANCHOR_TOP')
@@ -253,16 +266,18 @@ function A.buildMunchies(parent,style,left)
   b:SetScript('OnEnter',tooltip);b:SetScript('OnLeave',function() GameTooltip:Hide() end)
   buttons[kind]=b;draw(b)
  end
+ if A.buildFlyouts then local ok,a,b=pcall(A.buildFlyouts,belt,style);if ok then scrolls,elixirs=a,b else A.say('Scrolls/Elixirs: '..tostring(a)) end end
  A.layoutMunchies(left);A.refreshMunchies()
 end
 
 local ev=CreateFrame('Frame')
-for _,name in ipairs({'PLAYER_ENTERING_WORLD','BAG_UPDATE_DELAYED','BAG_UPDATE_COOLDOWN','PLAYER_LEVEL_UP','PLAYER_REGEN_ENABLED','GET_ITEM_INFO_RECEIVED','ITEM_DATA_LOAD_RESULT'}) do pcall(ev.RegisterEvent,ev,name) end
+for _,name in ipairs({'PLAYER_ENTERING_WORLD','BAG_UPDATE_DELAYED','BAG_UPDATE_COOLDOWN','PLAYER_LEVEL_UP','PLAYER_REGEN_ENABLED','PLAYER_REGEN_DISABLED','GET_ITEM_INFO_RECEIVED','ITEM_DATA_LOAD_RESULT'}) do pcall(ev.RegisterEvent,ev,name) end
 ev:SetScript('OnEvent',function(_,event,arg)
  if event=='GET_ITEM_INFO_RECEIVED' or event=='ITEM_DATA_LOAD_RESULT' then
   if not num(arg) or not pending[arg] then return end -- other addons' items
  elseif event=='BAG_UPDATE_COOLDOWN' then for _,b in ipairs(buttons) do cooldown(b) end;return
- elseif event=='PLAYER_REGEN_ENABLED' then if not deferred then return end
+ elseif event=='PLAYER_REGEN_DISABLED' then fighting=true;for _,b in ipairs(buttons) do draw(b) end;return
+ elseif event=='PLAYER_REGEN_ENABLED' then fighting=false;for _,b in ipairs(buttons) do draw(b) end;if not deferred then return end
  elseif event=='PLAYER_LEVEL_UP' then if num(arg) then level=math.max(level or 0,arg) end -- UnitLevel can lag behind
  else retries=0 end
  A.refreshMunchies()

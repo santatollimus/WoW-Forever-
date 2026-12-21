@@ -98,3 +98,38 @@ Alpha 53 / Interface 16001 - native nameplate debuff countdowns
 1.1.0-alpha.90: No countdown numbers over the cooldown radial on the campfire belt (camping slots, potions, Munchies, Sippies). Stack counts stay. In-game test required.
 
 1.1.0-alpha.91: Enemy names sit above heads by default. If the game's nameplateOtherAtBase setting was left at the feet (HealthRing did this), ABR sets it back to 0 once per login, out of combat, while its nameplate feature is on. Left alone while HealthRing is loaded and using its feet option. In-game test required.
+
+1.1.0-alpha.92: Flight master map always opens the full-size world map, even if it was last left small. If ABR enlarged it, it goes back to small when the flight map closes. Includes the safer taxi map opening from the 13:26 FlightMap.lua update. Removed unused Bunchies.lua. In-game test required.
+
+1.1.0-alpha.93: Munchies and Sippies go dark in combat, since food and drink cannot be used then; potions are unchanged. Party name rows show a small tank, healer or damage icon on the right when the game has a role for that member (role check, group finder or Set Role). Nothing is shown for members without a role. In-game test required.
+
+1.1.0-alpha.94: Target aura row no longer collects debuffs from other enemies (Thunder Clap, several Moonfires). The native aura group is rebuilt from the current target on target change, and at most four times a second after aura changes. No aura records are read. In-game test required.
+
+1.1.0-alpha.95: With the selected health bar off and other names on (V), the target could show its name twice: the breathing highlight plus a plain red copy. Plain names now skip any plate that is the target (same plate, UnitIsUnit or same GUID). New /abr nameplates probe reports how the target's plates are matched. In-game test required.
+
+1.1.0-alpha.96: The game's own name over the current target (drawn above ABR's breathing name) is turned off: while selective nameplates are on, ABR sets UnitNameNPC and UnitNameHostleNPC to 0, out of combat, and restores the saved values when the feature is turned off. Other enemies' names are ABR labels (V) and are unaffected; friendly/interactive NPC names untouched. In-game test required.
+
+1.1.0-alpha.97: Reverts alpha.96: game NPC name settings are no longer changed, and values alpha.96 saved are put back. The duplicate name over the target is part of the target's nameplate (not a world name); /abr nameplates probe now lists every visible text on the target's plate, so the stray one can be hidden by name. In-game test required.
+
+1.1.0-alpha.98: Fixes the duplicate name over the target. Forever's plate has a second name text in a child frame of UnitFrame (created in nameplates.lua) that stayed visible above ABR's breathing name. With the bar off, every other text on the selected plate is faded to 0 (aura frames and cooldowns skipped) and restored on target change, like the native name. Fixed the probe error on texts with no readable alpha. In-game test required.
+
+1.1.0-alpha.99: The party member (or yourself) you have targeted gets a gold outline around their whole frame, like SparklePanel's target row, so you can see your click landed. Display only; hidden in edit mode. In-game test required.
+
+1.1.0-alpha.100: Rank pages (per character, /abr ranks on). Shift+wheel steps through page 1 (your bars), page 2 and page 3; ABR copies page 1 onto 2 (native pages 2/13/14) and 3 (pages 3/4/15) with each ranked spell set to the rank chosen per page (/abr ranks 2 5). Falls back to the highest known rank below. Items, macros and unranked spells copied as is. Writes only empty or ABR-filled pages, out of combat; refills after page 1 edits, new spells, or combat. Weapon swap macros are off while rank pages are on. In-game test required.
+Also in alpha.100: the targeted party/player outline glows (soft gold fading outward, breathing on the 2.2s name rhythm) and wraps only the name, health and mana bars, no longer the player aura bar.
+
+1.1.0-alpha.101: Rank pages always fill every slot. Each spell tries the exact rank from the spellbook, then the spell by name with that rank ("Name(Rank N)"), then the nearest known lower rank, then the same spell as page 1. Before, a rank the game would not pick up left the slot empty. In-game test required.
+
+1.1.0-alpha.102: Rank pages: one Shift+wheel notch moves one page (the button-up half no longer steps again, which skipped page 2). Only spells you know are placed: an unlearned rank picked up by name (e.g. Moonfire Rank 3) is skipped for the nearest known rank, so no slot looks empty. In-game test required.
+
+1.1.0-alpha.103: Rank pages copy macros that cast a spell (e.g. a Moonfire macro). GetActionInfo can report the spell instead of the macro, so the macro is found by its name, then by GetMacroSpell, then by icon. Any slot that still cannot be copied is named in chat. In-game test required.
+
+1.1.0-alpha.104: Rank pages refill themselves at login (twice, the second time after spells and macros have loaded), after page 1 changes, new spells, macro edits and combat. /abr ranks fill is no longer needed. In-game test required.
+
+1.1.0-alpha.105: Toolbox slider for the size of the game's floating damage, heal and experience numbers (WorldTextScale, 30-250%). The game saves the value itself. In-game test required.
+
+1.1.0-alpha.106: Combat number size is saved in ABRDB and reapplied after every login. ABR searches the game's settings for any world/combat text scale (C_Console.GetAllCommands) and, the first time the slider moves each session, reports which settings it changed and what the game kept. In-game test required.
+
+1.1.0-alpha.107: Save button beside the combat number slider: stores the size, applies it and reports what the game kept.
+
+1.1.0-alpha.108: Scrolls and Elixirs roll-out buttons on the campfire belt, left of the potions (Scrolls, Elixirs, potions, Munchies, Sippies). Click one: a column rolls out upward with every kind of scroll / elixir in your bags (consumable subclass 4 / 2, name as backup), with counts and cooldowns. Clicking an item uses it and rolls the column in. Toggling works in combat; lists rebuild out of combat. New file Flyouts.lua. In-game test required.

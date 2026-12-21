@@ -351,6 +351,24 @@ local function NamesAboveHeads(get, set)
     local where = Call(get, "nameplateOtherAtBase")
     if where ~= nil and tostring(where) ~= "0" then pcall(set, "nameplateOtherAtBase", "0") end
 end
+-- alpha.96 switched these game settings off; this only puts back what it saved.
+local gameNames = {"UnitNameNPC","UnitNameHostleNPC"}
+local function GameNames(get, set, on)
+    if not set or type(ABRDB)~="table" then return end
+    if on then
+        ABRDB.savedGameNames = ABRDB.savedGameNames or {}
+        for _,k in ipairs(gameNames) do
+            local v = Call(get, k)
+            if v ~= nil and tostring(v) ~= "0" then
+                if ABRDB.savedGameNames[k] == nil then ABRDB.savedGameNames[k] = tostring(v) end
+                pcall(set, k, "0")
+            end
+        end
+    elseif ABRDB.savedGameNames then
+        for k,v in pairs(ABRDB.savedGameNames) do pcall(set, k, v) end
+        ABRDB.savedGameNames = nil
+    end
+end
 local function ToggleOtherNames()
     local d=Settings()
     d.showOtherNames=not d.showOtherNames
@@ -369,6 +387,35 @@ local function SyncNamesKey(enabled, onClick)
     for _,key in ipairs(keys) do SetOverrideBindingClick(namesButton,false,key,"ABRNamesToggle","LeftButton") end
     boundKeys=wanted
 end
+-- The target already has its highlighted name, so never give it a plain one too.
+local function SameAsTarget(unit, plate, targetPlate)
+    if plate==targetPlate then return true end
+    if Call(UnitIsUnit,unit,"target")==true then return true end
+    local a,b=Call(UnitGUID,unit),Call(UnitGUID,"target")
+    return type(a)=="string" and a==b
+end
+-- The target's plate can carry a second name (seen in Forever inside a child frame of
+-- UnitFrame) that stays visible over ABR's breathing name. Fade every other text on the
+-- selected plate; aura counts are left alone. Hide() restores them when the target changes.
+local function HideOtherTexts(f, keep, seen, depth)
+    if depth > 6 or not f or not Public(f) then return end
+    if f.IsForbidden and Call(f.IsForbidden, f) ~= false then return end
+    local regions = {pcall(f.GetRegions, f)}
+    for i = 2, #regions do
+        local t = regions[i]
+        if t and t ~= keep and Public(t) and not keep[t] and Call(t.GetObjectType, t) == "FontString" then Hide(t, seen, 0) end
+    end
+    local kids = {pcall(f.GetChildren, f)}
+    for i = 2, #kids do
+        local c = kids[i]
+        if c and Public(c) and Call(c.GetObjectType, c) ~= "Cooldown" then
+            local aura = false
+            pcall(function() for k, v in pairs(f) do if v == c and type(k) == "string" and (k:find("ura") or k:find("uff")) then aura = true end end end)
+            if not aura then HideOtherTexts(c, keep, seen, depth + 1) end
+        end
+    end
+end
+local probe -- /abr nameplates probe: one scan, reported in chat
 local Scan
 function Scan()
     local enabled = ABRDB and Settings().enabled
@@ -423,10 +470,23 @@ function Scan()
                                 if selected and lower.name and not (lower.name==name and HighlightName(name,seen,nameSeen)) then Hide(lower.name,seen,0) end
                             end
                             if not upper and not lower then Hide(plate, seen, value) end
+                            if highlight then
+                                local keep = {}
+                                for _, l in pairs(labels) do keep[l.text] = true end
+                                if upper and upper.name then keep[upper.name] = true end
+                                if lower and lower.name then keep[lower.name] = true end
+                                pcall(HideOtherTexts, plate, keep, seen, 0)
+                            end
+                            if probe and (selected or Call(UnitIsUnit,unit,"target")~=false or SameAsTarget(unit,{},nil)) then
+                                probe[#probe+1]=string.format("%s: selected %s, same plate %s, UnitIsUnit %s, same GUID %s, two frames %s, two names %s, highlight %s",
+                                    tostring(unit),tostring(selected),tostring(plate==targetPlate),tostring(Call(UnitIsUnit,unit,"target")),
+                                    tostring(SameAsTarget(unit,{},nil)),tostring(upper~=nil and lower~=nil and upper~=lower),
+                                    tostring(upper and lower and upper.name and lower.name and upper.name~=lower.name or false),tostring(highlight and true or false))
+                            end
                             -- Plain names for enemies whose plate is fully hidden.
                             if d.showOtherNames and value==0 and not highlight and not (selected and d.showSelectedHealth) and type(unit)=="string" then
                                 local plain=(upper and upper.name) or (lower and lower.name)
-                                if plain and ShowLabel(plain,unit) then
+                                if plain and not SameAsTarget(unit,plate,targetPlate) and ShowLabel(plain,unit) then
                                     if outlined[plain] then RestoreName(plain) end
                                     nameSeen[plain]=true
                                 end
@@ -442,6 +502,7 @@ function Scan()
         originalCVar = nil
         cvarOn = false
     end
+    if not locked and type(ABRDB)=='table' and ABRDB.savedGameNames then GameNames(get, set, false) end -- undo alpha.96
     if not locked then pcall(SyncNamesKey, enabled, function() ToggleOtherNames(); Scan() end) end
     for name in pairs(outlined) do if not nameSeen[name] then RestoreName(name) end end
     for name in pairs(shownLabels) do if not nameSeen[name] then HideLabel(name) end end
@@ -507,6 +568,50 @@ function ABR.nameplatesHealthCommand(msg)
     if healthCheck then healthCheck:SetChecked(d.showSelectedHealth) end
     Scan()
     if ABR.say then ABR.say("Selected enemy health bar: "..(d.showSelectedHealth and "ON" or "OFF")) end
+end
+function ABR.nameplatesProbe()
+    probe={}
+    local ok,err=pcall(Scan)
+    local lines=probe; probe=nil
+    local say=ABR.say or print
+    say("Nameplate probe: target plate found "..tostring(C_NamePlate and Call(C_NamePlate.GetNamePlateForUnit,"target")~=nil)..", other names "..tostring(Settings().showOtherNames)..(ok and "" or ", error "..tostring(err)))
+    if #lines==0 then say("  no plate matched your target") end
+    for _,l in ipairs(lines) do say("  "..l) end
+    local plate=C_NamePlate and Call(C_NamePlate.GetNamePlateForUnit,"target")
+    if plate then
+        local ours={}
+        for n,l in pairs(labels) do ours[l.text]=true end
+        local count=0
+        local function key(parent,obj)
+            local found
+            pcall(function() for k,v in pairs(parent) do if v==obj and type(k)=="string" then found=k; break end end end)
+            return found or "?"
+        end
+        local function walk(f,path,depth)
+            if depth>6 or count>14 then return end
+            local regions={pcall(f.GetRegions,f)}
+            for i=2,#regions do
+                local r=regions[i]
+                if Public(r) and Call(r.GetObjectType,r)=="FontString" and Call(r.IsVisible,r)==true then
+                    count=count+1
+                    local txt=Call(r.GetText,r)
+                    say(string.format("  text %s.%s: %s, alpha %s, ignores parent alpha %s%s",path,key(f,r),
+                        type(txt)=="string" and ('"'..txt..'"') or "hidden text",tostring((Call(r.GetAlpha,r))),
+                        tostring((Call(r.IsIgnoringParentAlpha,r))),ours[r] and " (ABR's)" or ""))
+                end
+            end
+            local kids={pcall(f.GetChildren,f)}
+            for i=2,#kids do
+                local c=kids[i]
+                if Public(c) and c and (not c.IsForbidden or Call(c.IsForbidden,c)==false) then
+                    walk(c,path.."."..key(f,c),depth+1)
+                end
+            end
+        end
+        walk(plate,"plate",0)
+        if count==0 then say("  no visible text found on the target's plate") end
+    end
+    say("Screenshot this for Claude.")
 end
 function ABR.nameplatesOpen()
     if panel then if panel:IsShown() then panel:Hide() else panel:Show() end; return end

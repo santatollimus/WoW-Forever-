@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: ABR | Core UI
 ## Notes: Configurable unit frames and active action bars
-## Version: 1.1.0-alpha.91
+## Version: 1.1.0-alpha.108
 ## OptionalDeps: Details
 ## SavedVariables: ABRDB
 ## SavedVariablesPerCharacter: ABRPagingDB
@@ -22,6 +22,7 @@ FlightMap.lua
 Experience.lua
 Camp.lua
 Munchies.lua
+Flyouts.lua
 Toolbox.lua
 
 CombatTab.lua

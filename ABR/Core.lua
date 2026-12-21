@@ -242,6 +242,7 @@ function A.apply(id)
  if f.partyCrown then
   local z=math.min(f:GetHeight()-2,12*sy);z=math.max(1,z)
   f.partyCrown:ClearAllPoints();f.partyCrown:SetPoint('LEFT',f,'LEFT',3*s,0);f.partyCrown:SetSize(z,z)
+  if f.partyRole then f.partyRole:ClearAllPoints();f.partyRole:SetPoint('RIGHT',f,'RIGHT',-3*s,0);f.partyRole:SetSize(z+2*sy,z+2*sy) end
  end
  if f.bar then local br,bg,bb=A.rgb(d.bar);local rr,gg,bb2=A.rgb(d.track);f.track:SetColorTexture(rr,gg,bb2,d.trackOpacity);f.bar:SetStatusBarTexture(d.depth>0 and 'Interface\\AddOns\\ABR\\Bar.tga' or 'Interface\\Buttons\\WHITE8X8');f.bar:SetStatusBarColor(br,bg,bb);if d.text=='TARGET NAME AND HP' then f.bar.abrColor={br,bg,bb};f.bar.abrGoal=nil;f.bar:SetScript('OnUpdate',nil) end; local tex=f.bar:GetStatusBarTexture();if tex then tex:SetAlpha(d.fgOpacity) end end
  for k,t in ipairs(f.edges) do t:SetColorTexture(A.rgb(d.border)); local z=d.thickness*s; t:ClearAllPoints(); if k==1 then t:SetPoint('TOPLEFT');t:SetPoint('TOPRIGHT');t:SetHeight(math.max(.01,z)) elseif k==2 then t:SetPoint('BOTTOMLEFT');t:SetPoint('BOTTOMRIGHT');t:SetHeight(math.max(.01,z)) elseif k==3 then t:SetPoint('TOPLEFT');t:SetPoint('BOTTOMLEFT');t:SetWidth(math.max(.01,z)) else t:SetPoint('TOPRIGHT');t:SetPoint('BOTTOMRIGHT');t:SetWidth(math.max(.01,z)) end t:SetShown(z>0) end
@@ -412,6 +413,26 @@ local function initNativeAura(f,d)
  end)
  if ok then f.nativeAura=c else f.nativeAuraError=tostring(err);if c then pcall(c.Hide,c) end end
 end
+-- The target's aura row can keep icons from other enemies (an AoE debuff such as Thunder
+-- Clap or several Moonfires). Have the game redraw it from the current target alone when
+-- the target changes and, a few times a second at most, when auras change nearby.
+local targetAuraFix=CreateFrame('Frame')
+local auraDirty,auraWait=false,0
+local function redrawTargetAuras()
+ auraDirty=false
+ if not A.ready or not ABRDB then return end
+ for id,f in pairs(A.frames) do
+  local d=ABRDB.elements[id]
+  if f.nativeAura and d and d.group=='target' and f.nativeUnit then
+   local c=f.nativeAura
+   if c.SetEnabled then pcall(c.SetEnabled,c,false);pcall(c.SetEnabled,c,true) end
+   if c.UpdateAllAuras then pcall(c.UpdateAllAuras,c) end
+  end
+ end
+end
+targetAuraFix:RegisterEvent('PLAYER_TARGET_CHANGED');targetAuraFix:RegisterEvent('UNIT_AURA')
+targetAuraFix:SetScript('OnEvent',function(_,event) if event=='PLAYER_TARGET_CHANGED' then redrawTargetAuras() else auraDirty=true end end)
+targetAuraFix:SetScript('OnUpdate',function(_,dt) auraWait=auraWait-dt;if auraDirty and auraWait<=0 then auraWait=.25;redrawTargetAuras() end end)
 local rangeParents={}
 local function make(id)
  local d=defaults[id]; local parent=UIParent
@@ -425,12 +446,14 @@ local function make(id)
  if t=='NAME' then f.level=f:CreateFontString(nil,'OVERLAY','GameFontNormalSmall') end
  if t=='NAME' and d.group:match('^P[1-5]$') then
   f.partyCrown=f:CreateTexture(nil,'OVERLAY');f.partyCrown:SetTexture('Interface\\GroupFrame\\UI-Group-LeaderIcon');f.partyCrown:Hide()
+  f.partyRole=f:CreateTexture(nil,'OVERLAY');f.partyRole:Hide()
  end
  if d.group:match('^P[1-5]$') and (t=='NAME' or t=='HP' or t=='MP') then
   local textLayer=CreateFrame('Frame',nil,f.bar or f);textLayer:SetAllPoints();textLayer:SetFrameLevel(40);textLayer:EnableMouse(false)
   f.label:SetParent(textLayer);f.label:ClearAllPoints();f.label:SetAllPoints(textLayer)
   if f.level then f.level:SetParent(textLayer) end
   if f.partyCrown then f.partyCrown:SetParent(textLayer) end
+  if f.partyRole then f.partyRole:SetParent(textLayer) end
  end
  if t:match('^P%d+$') then f.leader=f:CreateTexture(nil,'OVERLAY');f.leader:SetTexture('Interface\\GroupFrame\\UI-Group-LeaderIcon');f.leader:SetPoint('BOTTOM',f,'TOP',0,1);f.leader:SetSize(14,14);f.leader:Hide() end
  if id=='name_target' and A.initMarkers then A.initMarkers(f) end
@@ -779,6 +802,19 @@ local function damageEvent(u,action,amount)
  if not A.public(u) or type(u)~='string' or not A.public(action) or action~='WOUND' or not A.public(amount) or type(amount)~='number' or amount<=0 then return end
  for group,p in pairs(rangeParents) do local token=unit(group);local same=A.safe(UnitIsUnit,u,token);if token==u or (A.public(same) and same==true) then local guid=A.safe(UnitGUID,token);if A.public(guid) and type(guid)=='string' then p.guid=guid;p.hitUntil=GetTime()+unitTextSettings().damageDuration end end end
 end
+-- Role chosen in the game's role check or group finder: tank, healer or damage.
+local roleArt={TANK={'roleicon-tiny-tank',0,19/64,22/64,41/64},HEALER={'roleicon-tiny-healer',20/64,39/64,1/64,20/64},DAMAGER={'roleicon-tiny-dps',20/64,39/64,22/64,41/64}}
+local function showRole(f,on,unitToken)
+ local role=on and A.safe(UnitGroupRolesAssigned,unitToken)
+ local art=A.public(role) and type(role)=='string' and roleArt[role]
+ if not art then f.partyRole:Hide();return end
+ if f.partyRole.role~=role then
+  f.partyRole.role=role
+  local ok=f.partyRole.SetAtlas and pcall(f.partyRole.SetAtlas,f.partyRole,art[1])
+  if not ok then f.partyRole:SetTexture('Interface\\LFGFrame\\UI-LFG-ICON-PORTRAITROLES');f.partyRole:SetTexCoord(art[2],art[3],art[4],art[5]) end
+ end
+ f.partyRole:Show()
+end
 local function visual(f,d,on,unitToken)
  f.active=on
  if A.edit or not d.group:match('^P%d+$') then f:SetAlpha(d.opacity or 1) end
@@ -793,6 +829,7 @@ local function visual(f,d,on,unitToken)
   f.level:ClearAllPoints()
   if crown then f.level:SetPoint('LEFT',f.partyCrown,'RIGHT',2*A.scale(),0) else f.level:SetPoint('LEFT',f,'LEFT',6*A.scale(),0) end
  end
+ if f.partyRole then showRole(f,show and not A.edit and not f.offline,unitToken) end
  if d.text=='MP' and d.group:match('^P%d+$') and (ABRDB.raidProfileMode=='raid' or unitTextSettings().partyManaMode) then show=false end
  if f.unitButton and not A.combat() and not show then f.unitButton:EnableMouse(false) end
  if f.leader then local leader=A.safe(UnitIsGroupLeader,unitToken);f.leader:SetShown(show and not A.edit and not f.offline and A.public(leader) and leader==true) end
@@ -893,13 +930,13 @@ local function updateOne(id,f)
   if f.icons then for _,ic in ipairs(f.icons) do ic:Hide();ic.auraUnit=nil end end
   if t=='HP' or t=='TARGET NAME AND HP' then
    f.bar:SetScript('OnUpdate',nil);f.bar.abrColor=nil;f.bar.abrGoal=nil
-   f.bar:SetMinMaxValues(0,1);f.bar:SetValue(1);f.bar:SetStatusBarColor(.32,.32,.32);f.label:SetText('OFFLINE');f.label:SetTextColor(.8,.8,.8);visual(f,d,true,u);f.offline=true;if f.partyCrown then f.partyCrown:Hide() end
+   f.bar:SetMinMaxValues(0,1);f.bar:SetValue(1);f.bar:SetStatusBarColor(.32,.32,.32);f.label:SetText('OFFLINE');f.label:SetTextColor(.8,.8,.8);visual(f,d,true,u);f.offline=true;if f.partyCrown then f.partyCrown:Hide() end;if f.partyRole then f.partyRole:Hide() end
   elseif (t=='MP' and d.group:match('^P%d+$')) or t=='TARGET MP' then
    -- Keep the resource row while disconnected. No stale power values.
    f.powerGUID=nil;f.knownPowerMax=nil
    f.bar:SetMinMaxValues(0,1);f.bar:SetValue(1);f.bar:SetStatusBarColor(.32,.32,.32);f.label:SetText('');visual(f,d,true,u);f.offline=true
   elseif t=='NAME' or t:match('^P%d+$') or t=='F' then
-   f.label:SetText(t=='NAME' and decoratedName(d,u) or t);updateLevelLabel(f,d,u);f.label:SetTextColor(.65,.65,.65);if f.level then f.level:SetTextColor(.65,.65,.65) end;visual(f,d,true,u);f.offline=true;if f.partyCrown then f.partyCrown:Hide() end
+   f.label:SetText(t=='NAME' and decoratedName(d,u) or t);updateLevelLabel(f,d,u);f.label:SetTextColor(.65,.65,.65);if f.level then f.level:SetTextColor(.65,.65,.65) end;visual(f,d,true,u);f.offline=true;if f.partyCrown then f.partyCrown:Hide() end;if f.partyRole then f.partyRole:Hide() end
   else f.castStart=nil;f.castEnd=nil;visual(f,d,false,u) end
   if id=='name_target' and A.updateMarkers then A.updateMarkers(f,d,false) end
   return
@@ -1096,8 +1133,71 @@ function A.dynamicTarget()
   end
  end
 end
+-- Glowing gold outline around the party member you have targeted (SparklePanel's target gold),
+-- so you can see that your click landed. Display only; never targets anything.
+local targetBoxes={}
+local function targetBox(group)
+ local b=targetBoxes[group]
+ if b then return b end
+ b=CreateFrame('Frame',nil,UIParent);b:SetFrameStrata('HIGH');b:EnableMouse(false);b:Hide()
+ -- Gold line plus a soft glow fading outward on every side, breathing like the target name.
+ b.glow={}
+ local G=8
+ for _,e in ipairs({{'TOP','TOPLEFT','TOPRIGHT',0,1},{'BOTTOM','BOTTOMLEFT','BOTTOMRIGHT',0,-1},{'LEFT','TOPLEFT','BOTTOMLEFT',-1,0},{'RIGHT','TOPRIGHT','BOTTOMRIGHT',1,0}}) do
+  local horiz=e[5]~=0
+  local t=b:CreateTexture(nil,'OVERLAY');t:SetColorTexture(1,.79,.14,1);t:SetPoint(e[2],b,e[2],0,0);t:SetPoint(e[3],b,e[3],0,0)
+  if horiz then t:SetHeight(2) else t:SetWidth(2) end
+  local g=b:CreateTexture(nil,'ARTWORK');g:SetTexture('Interface\\Buttons\\WHITE8X8');g:SetBlendMode('ADD')
+  -- a strip G pixels wide just outside this side
+  if horiz then g:SetPoint(e[2],b,e[2],-G,e[5]*G);g:SetPoint(e[3],b,e[3],G,e[5]*G);g:SetHeight(G)
+  else g:SetPoint(e[2],b,e[2],e[4]*G,0);g:SetPoint(e[3],b,e[3],e[4]*G,0);g:SetWidth(G) end
+  local inner,outer=CreateColor and CreateColor(1,.79,.14,.7),CreateColor and CreateColor(1,.79,.14,0)
+  local dir=horiz and 'VERTICAL' or 'HORIZONTAL'
+  -- VERTICAL runs bottom to top, HORIZONTAL left to right: the bright end faces the frame.
+  local lo,hi=inner,outer
+  if e[1]=='BOTTOM' or e[1]=='LEFT' then lo,hi=outer,inner end
+  if not (inner and pcall(g.SetGradient,g,dir,lo,hi)) then g:SetColorTexture(1,.79,.14,.25) end
+  b.glow[#b.glow+1]=g
+ end
+ b:SetScript('OnUpdate',function(self,dt)
+  self.t=((self.t or 0)+dt)%2.2
+  local a=.45+.55*(1-math.cos(self.t*math.pi/1.1))*.5
+  for _,g in ipairs(self.glow) do g:SetAlpha(a) end
+ end)
+ targetBoxes[group]=b;return b
+end
+local function isTargeted(token)
+ if not token or A.safe(UnitExists,'target')~=true then return false end
+ local same=A.safe(UnitIsUnit,token,'target')
+ if A.public(same) and same==true then return true end
+ local a,b=A.safe(UnitGUID,token),A.safe(UnitGUID,'target')
+ return A.public(a) and A.public(b) and type(a)=='string' and a==b
+end
+local function updateTargetBoxes()
+ local boxes={}
+ for id,f in pairs(A.frames) do
+  local d=ABRDB.elements[id]
+  local g=d and d.group
+  if g and (g=='player' or g:match('^P%d+$')) and (d.text=='NAME' or d.text=='HP' or d.text=='MP') and f:IsShown() then
+   local l,r,t,bt=f:GetLeft(),f:GetRight(),f:GetTop(),f:GetBottom()
+   if l and r and t and bt then
+    local box=boxes[g] or {l=l,r=r,t=t,b=bt};boxes[g]=box
+    box.l=math.min(box.l,l);box.r=math.max(box.r,r);box.t=math.max(box.t,t);box.b=math.min(box.b,bt)
+   end
+  end
+ end
+ for g,b in pairs(targetBoxes) do if not boxes[g] then b:Hide() end end
+ for g,box in pairs(boxes) do
+  local on=not A.edit and isTargeted(unit(g))
+  if on then
+   local b=targetBox(g);local sc=UIParent:GetEffectiveScale()/b:GetEffectiveScale();local pad=2
+   b:ClearAllPoints();b:SetPoint('BOTTOMLEFT',UIParent,'BOTTOMLEFT',(box.l-pad)*sc,(box.b-pad)*sc);b:SetPoint('TOPRIGHT',UIParent,'BOTTOMLEFT',(box.r+pad)*sc,(box.t+pad)*sc);b:Show()
+  elseif targetBoxes[g] then targetBoxes[g]:Hide() end
+ end
+end
 function A.update()
  if not A.ready then return end
+ pcall(updateTargetBoxes)
  for id,f in pairs(A.frames) do local ok,err=pcall(updateOne,id,f);if not ok then A.errors=A.errors or {};if not A.errors[id] then A.errors[id]=tostring(err);A.say(id..' update: '..tostring(err)) end end end
  updatePartyDebuffs()
  updatePartyRange()
@@ -1140,7 +1240,7 @@ SLASH_ABRCLICKS1='/abrclicks';SlashCmdList.ABRCLICKS=function()
  end
 end
 function A.refresh() if not A.ready then return end; if A.combat() then A.pending=true;return end; A.syncRaidProfile(); for id,f in pairs(A.frames) do if f.unitButton then local u=unit(ABRDB.elements[id].group); f.unitButton:SetAttribute('unit',u);passMouseButtons(f.unitButton) end;A.apply(id) end; A.nativeLayout();A.update();if A.applyNatives then A.applyNatives() end end
-local ev=CreateFrame('Frame');ev:RegisterEvent('PLAYER_LOGIN');ev:RegisterEvent('PLAYER_REGEN_ENABLED');ev:RegisterEvent('PLAYER_REGEN_DISABLED');ev:RegisterEvent('GROUP_ROSTER_UPDATE');ev:RegisterEvent('DISPLAY_SIZE_CHANGED');ev:RegisterEvent('PLAYER_TARGET_CHANGED');ev:RegisterEvent('PLAYER_FOCUS_CHANGED');ev:RegisterEvent('UNIT_SPELLCAST_START');ev:RegisterEvent('UNIT_SPELLCAST_STOP');ev:RegisterEvent('UNIT_SPELLCAST_CHANNEL_START');ev:RegisterEvent('UNIT_SPELLCAST_CHANNEL_STOP');ev:RegisterEvent('UNIT_SPELLCAST_INTERRUPTED');ev:RegisterEvent('UNIT_SPELLCAST_DELAYED');ev:RegisterEvent('UNIT_SPELLCAST_FAILED');ev:RegisterEvent('UNIT_SPELLCAST_CHANNEL_UPDATE');ev:RegisterEvent('UNIT_TARGET');ev:RegisterEvent('UNIT_AURA');ev:RegisterEvent('UNIT_CONNECTION');ev:RegisterEvent('PLAYER_ENTERING_WORLD');pcall(ev.RegisterEvent,ev,'UNIT_COMBAT');ev:SetScript('OnEvent',function(_,event,...)
+local ev=CreateFrame('Frame');ev:RegisterEvent('PLAYER_LOGIN');ev:RegisterEvent('PLAYER_REGEN_ENABLED');ev:RegisterEvent('PLAYER_REGEN_DISABLED');ev:RegisterEvent('GROUP_ROSTER_UPDATE');ev:RegisterEvent('PLAYER_ROLES_ASSIGNED');ev:RegisterEvent('DISPLAY_SIZE_CHANGED');ev:RegisterEvent('PLAYER_TARGET_CHANGED');ev:RegisterEvent('PLAYER_FOCUS_CHANGED');ev:RegisterEvent('UNIT_SPELLCAST_START');ev:RegisterEvent('UNIT_SPELLCAST_STOP');ev:RegisterEvent('UNIT_SPELLCAST_CHANNEL_START');ev:RegisterEvent('UNIT_SPELLCAST_CHANNEL_STOP');ev:RegisterEvent('UNIT_SPELLCAST_INTERRUPTED');ev:RegisterEvent('UNIT_SPELLCAST_DELAYED');ev:RegisterEvent('UNIT_SPELLCAST_FAILED');ev:RegisterEvent('UNIT_SPELLCAST_CHANNEL_UPDATE');ev:RegisterEvent('UNIT_TARGET');ev:RegisterEvent('UNIT_AURA');ev:RegisterEvent('UNIT_CONNECTION');ev:RegisterEvent('PLAYER_ENTERING_WORLD');pcall(ev.RegisterEvent,ev,'UNIT_COMBAT');ev:SetScript('OnEvent',function(_,event,...)
  if event=='PLAYER_LOGIN' then if A.ready then return end; ABRDB=type(ABRDB)=='table' and ABRDB or {};ABRDB.elements=type(ABRDB.elements)=='table' and ABRDB.elements or {};ABRDB.unitText=type(ABRDB.unitText)=='table' and ABRDB.unitText or {};for k,v in pairs(A.unitTextDefaults) do if ABRDB.unitText[k]==nil then ABRDB.unitText[k]=v end end;migrateRangeOpacity(ABRDB.unitText);if ABRDB.finalBuildVersion~=1 then ABRDB.unitText.classColorNames=true;ABRDB.unitText.classColorHealth=true;ABRDB.finalBuildVersion=1 end;if ABRDB.layoutVersion~=1920 then for id,old in pairs(ABRDB.elements) do if defaults[id] and type(old)=='table' and type(old.x)=='number' and type(old.y)=='number' and type(old.w)=='number' and type(old.h)=='number' and type(old.font)=='number' then convert(old) end end;ABRDB.layoutVersion=1920 end;if not ABRDB.debuff30 then local cfg=ABRDB.elements.name_target;if cfg and cfg.auraBorderPx==1 then cfg.auraBorderPx=2 end;ABRDB.debuff30=true end;if ABRDB.styleVersion~=5 then
  for id,d in pairs(defaults) do local saved=ABRDB.elements[id];if type(saved)=='table' and (d.group=='target' or d.group:match('^P%d+$')) then local offset=d.group=='target' and 48 or 23;if type(saved.y)=='number' then saved.y=saved.y+offset end;if d.text=='HP' or d.text=='TARGET NAME AND HP' or d.text=='MP' or d.text=='TARGET MP' then saved.align='center';saved.font=d.font end end end
  ABRDB.styleVersion=5 end;if ABRDB.targetLayoutVersion~=6 then reorderTarget(ABRDB.elements);ABRDB.targetLayoutVersion=6 end;for id,d in pairs(defaults) do local saved=type(ABRDB.elements[id])=='table' and ABRDB.elements[id] or {};if saved.autoPower==nil and saved.bar and saved.bar~=d.bar then saved.autoPower=false end;for k,v in pairs(d) do if saved[k]==nil then saved[k]=v end end;ABRDB.elements[id]=saved end;migrateTargetBarHeights(ABRDB);migrateCompactParty(ABRDB);migratePartyLeft(ABRDB);migratePartyTop(ABRDB);rollbackPartyInset(ABRDB);migrateTargetRight(ABRDB);for id in pairs(defaults) do make(id) end;A.buildAwareness();A.buildEditor();A.ready=true;A.refresh();A.say('Loaded. /abr edit opens layout editor. /abr wownatives manages Blizzard visibility.');local elapsed=0;ev:SetScript('OnUpdate',function(_,dt) elapsed=elapsed+dt;if elapsed>=.2 or A.updateSoon then elapsed=0;A.updateSoon=nil;local ok,err=pcall(A.update);if not ok and not A.reported then A.reported=true;A.say('Update error: '..tostring(err)) end end end)
@@ -1150,6 +1250,7 @@ local ev=CreateFrame('Frame');ev:RegisterEvent('PLAYER_LOGIN');ev:RegisterEvent(
  elseif event=='PLAYER_TARGET_CHANGED' then targetHealthColor(A.frames.e17,ABRDB.elements.e17,'target',true);A.update()
  elseif event=='UNIT_COMBAT' then local u,action,_,amount=...;damageEvent(u,action,amount);updateAwareness()
  elseif event=='GROUP_ROSTER_UPDATE' then A.refresh()
+ elseif event=='PLAYER_ROLES_ASSIGNED' then A.update()
  elseif event=='UNIT_CONNECTION' or event=='UNIT_AURA' or event=='UNIT_TARGET' or event:find('UNIT_SPELLCAST',1,true) then A.updateSoon=true else A.refresh() end
 end)
 function A.toggleAuraPreview()
@@ -1222,5 +1323,5 @@ local function dispelProbe()
  end
  A.say('Spell selections are resolved at login; /reload after learning a dispel.')
 end
-SLASH_ABR1='/abr';SlashCmdList.ABR=function(msg) if not A.ready then A.say('Initialization incomplete. /reload and report any Lua errors.');return end; msg=msg:lower():match('^%s*(.-)%s*$');if msg=='actiontest on' or msg=='actiontest off' then if A.combat() then A.say('Leave combat before changing diagnostic mode.');return end;ABRDB.actionDiagnostic=(msg=='actiontest on');ReloadUI() elseif msg=='equip' then if A.equipmentPanel then A.equipmentPanel() else A.say('Equipment module not loaded. Check the ABR installation and reload.') end elseif msg=='paging' or msg=='paging on' or msg=='paging off' then A.pagingCommand(msg) elseif msg=='aurapreview' then A.toggleAuraPreview() elseif msg=='auraprobe' then auraProbe() elseif msg=='dispelprobe' then dispelProbe() elseif msg=='nameplates bar' or msg=='nameplates bar on' or msg=='nameplates bar off' then if A.nameplatesHealthCommand then A.nameplatesHealthCommand(msg:match('bar%s+(%a+)$')) end elseif msg=='nameplates' then if A.nameplatesOpen then A.nameplatesOpen() end elseif msg=='camp' or msg=='camp toggle' then A.campCommand(msg) elseif msg:match('^flightmap') then A.flightMapCommand(msg) elseif msg:match('^minimap') then A.minimapCommand(msg) elseif msg=='raidpreview' then if not A.combat() then ABRDB.raidPreview=not ABRDB.raidPreview;A.toggle(true) end elseif msg=='mana' then if A.manaPanel then A.manaPanel() end elseif msg=='markerprobe' then if A.markerProbe then A.markerProbe() end elseif msg=='action' then if A.actionRoot then A.actionCommand() else A.say('Diagnostic: custom bars disabled. /abr actiontest on to test.') end elseif msg:match('^action size %d+$') then A.resizePrimary(tonumber(msg:match('%d+$'))) elseif msg=='castprobe' then local function fmt(v) if not A.public(v) then return 'restricted' end;return tostring(v) end;local n,_,_,st,en=A.safe(UnitCastingInfo,'target');local cn,_,_,cs,ce=A.safe(UnitChannelInfo,'target');A.say('Cast: '..fmt(n)..' start='..fmt(st)..' end='..fmt(en)..' channel='..fmt(cn)..' start='..fmt(cs)..' end='..fmt(ce)..' active='..fmt(A.frames.e36.active)..' visible='..fmt(ABRDB.elements.e36.visible));if A.errors and A.errors.e36 then A.say(A.errors.e36) end elseif msg=='action settings' then A.actionPanel() elseif msg=='text' or msg=='unittext' then if A.unitTextPanel then A.unitTextPanel() end elseif msg=='wownatives' or msg=='wownatives restore' then if A.nativeCommand then A.nativeCommand(msg=='wownatives restore') end elseif msg=='native' then if A.combat() then A.say('Leave combat first.');return end;ABRDB.native=not ABRDB.native;if ABRDB.native then A.nativeLayout();A.say('Native layout enabled; verify bars and chat.') else A.say('Native layout disabled. /reload restores Blizzard positions.') end elseif msg=='collapse' then ABRDB.autoCollapse=ABRDB.autoCollapse==false;A.update();A.say('Auto-collapse: '..(ABRDB.autoCollapse and 'ON' or 'OFF')) elseif msg=='reset' then if A.combat() then return end;StaticPopup_Show('ABR_RESET') elseif msg=='lock' then A.toggle(false) elseif msg=='help' then A.say('/abr edit | text | lock | action | action settings | equip | paging | paging on/off | actiontest on/off | native | wownatives | collapse | markerprobe | auraprobe | dispelprobe | aurapreview | minimap | flightmap | camp | nameplates | nameplates bar [on/off] | reset | help') else A.toggle(not A.edit) end end
+SLASH_ABR1='/abr';SlashCmdList.ABR=function(msg) if not A.ready then A.say('Initialization incomplete. /reload and report any Lua errors.');return end; msg=msg:lower():match('^%s*(.-)%s*$');if msg=='actiontest on' or msg=='actiontest off' then if A.combat() then A.say('Leave combat before changing diagnostic mode.');return end;ABRDB.actionDiagnostic=(msg=='actiontest on');ReloadUI() elseif msg=='equip' then if A.equipmentPanel then A.equipmentPanel() else A.say('Equipment module not loaded. Check the ABR installation and reload.') end elseif msg=='paging' or msg=='paging on' or msg=='paging off' then A.pagingCommand(msg) elseif msg:match('^ranks') then if A.ranksCommand then A.ranksCommand(msg) end elseif msg=='aurapreview' then A.toggleAuraPreview() elseif msg=='auraprobe' then auraProbe() elseif msg=='dispelprobe' then dispelProbe() elseif msg=='nameplates bar' or msg=='nameplates bar on' or msg=='nameplates bar off' then if A.nameplatesHealthCommand then A.nameplatesHealthCommand(msg:match('bar%s+(%a+)$')) end elseif msg=='nameplates' then if A.nameplatesOpen then A.nameplatesOpen() end elseif msg=='nameplates probe' then if A.nameplatesProbe then A.nameplatesProbe() end elseif msg=='camp' or msg=='camp toggle' then A.campCommand(msg) elseif msg:match('^flightmap') then A.flightMapCommand(msg) elseif msg:match('^minimap') then A.minimapCommand(msg) elseif msg=='raidpreview' then if not A.combat() then ABRDB.raidPreview=not ABRDB.raidPreview;A.toggle(true) end elseif msg=='mana' then if A.manaPanel then A.manaPanel() end elseif msg=='markerprobe' then if A.markerProbe then A.markerProbe() end elseif msg=='action' then if A.actionRoot then A.actionCommand() else A.say('Diagnostic: custom bars disabled. /abr actiontest on to test.') end elseif msg:match('^action size %d+$') then A.resizePrimary(tonumber(msg:match('%d+$'))) elseif msg=='castprobe' then local function fmt(v) if not A.public(v) then return 'restricted' end;return tostring(v) end;local n,_,_,st,en=A.safe(UnitCastingInfo,'target');local cn,_,_,cs,ce=A.safe(UnitChannelInfo,'target');A.say('Cast: '..fmt(n)..' start='..fmt(st)..' end='..fmt(en)..' channel='..fmt(cn)..' start='..fmt(cs)..' end='..fmt(ce)..' active='..fmt(A.frames.e36.active)..' visible='..fmt(ABRDB.elements.e36.visible));if A.errors and A.errors.e36 then A.say(A.errors.e36) end elseif msg=='action settings' then A.actionPanel() elseif msg=='text' or msg=='unittext' then if A.unitTextPanel then A.unitTextPanel() end elseif msg=='wownatives' or msg=='wownatives restore' then if A.nativeCommand then A.nativeCommand(msg=='wownatives restore') end elseif msg=='native' then if A.combat() then A.say('Leave combat first.');return end;ABRDB.native=not ABRDB.native;if ABRDB.native then A.nativeLayout();A.say('Native layout enabled; verify bars and chat.') else A.say('Native layout disabled. /reload restores Blizzard positions.') end elseif msg=='collapse' then ABRDB.autoCollapse=ABRDB.autoCollapse==false;A.update();A.say('Auto-collapse: '..(ABRDB.autoCollapse and 'ON' or 'OFF')) elseif msg=='reset' then if A.combat() then return end;StaticPopup_Show('ABR_RESET') elseif msg=='lock' then A.toggle(false) elseif msg=='help' then A.say('/abr edit | text | lock | action | action settings | equip | paging | paging on/off | ranks | actiontest on/off | native | wownatives | collapse | markerprobe | auraprobe | dispelprobe | aurapreview | minimap | flightmap | camp | nameplates | nameplates bar [on/off] | nameplates probe | reset | help') else A.toggle(not A.edit) end end
 StaticPopupDialogs.ABR_RESET={text='Restore ABR factory defaults?',button1='Reset',button2='Cancel',OnAccept=function() ABRDB.elements=copy(defaults);ABRDB.raidProfiles=nil;ABRDB.raidProfileMode=nil;ABRDB.autoCollapse=true;A.refresh();if A.inspect then A.inspect(A.selected) end end,timeout=0,whileDead=true,hideOnEscape=true}
