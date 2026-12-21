@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: Boonheal
-## Notes: Druid healing cues: icons light up when it is time to heal for your friendly target or yourself, plus Moonfire. /bh
-## Version: 0.1.12
+## Notes: Druid healing cues for your friendly target or yourself: icons, smoky heal auras and red hurt brackets, plus Moonfire. /bh
+## Version: 0.4.4
 ## SavedVariablesPerCharacter: BoonhealDB
 Boonheal.lua
