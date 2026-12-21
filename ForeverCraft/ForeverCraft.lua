@@ -31,8 +31,19 @@ end
 local f=CreateFrame('Frame','ForeverCraftFrame',UIParent,'BackdropTemplate')
 f:SetSize(800,510); f:SetPoint('CENTER'); f:SetFrameStrata('DIALOG'); f:SetClampedToScreen(true); f:SetMovable(true); f:EnableMouse(true); f:RegisterForDrag('LeftButton'); f:Hide()
 f:SetBackdrop({bgFile='Interface\\Buttons\\WHITE8X8',edgeFile='Interface\\Buttons\\WHITE8X8',edgeSize=1})
+-- The window holds secure profession buttons, so the client forbids showing, hiding,
+-- moving or resizing it in combat. Say so once and finish the request after the fight.
+local afterCombat
+local function inCombat() return InCombatLockdown and InCombatLockdown() end
+local function waitForCombat(action,text)
+ if not inCombat() then return false end
+ if action then afterCombat=action end
+ print('ForeverCraft: '..(text or 'that will happen as soon as combat ends.'))
+ return true
+end
 local heading=f:CreateFontString(nil,'OVERLAY','GameFontNormalLarge'); heading:SetPoint('TOPLEFT',14,-13); heading:SetText('ForeverCraft')
 local close=CreateFrame('Button',nil,f,'UIPanelCloseButton'); close:SetPoint('TOPRIGHT',-3,-3)
+close:SetScript('OnClick',function() if not waitForCombat(function() f:Hide() end,'the window will close when combat ends.') then f:Hide() end end)
 local display=CreateFrame('EditBox',nil,f,'InputBoxTemplate'); display:SetSize(250,34); display:SetPoint('TOPLEFT',450,-115); display:SetAutoFocus(false); display:SetMaxLetters(256); display:SetFontObject('ChatFontNormal'); display:SetText('0'); display:SetJustifyH('RIGHT')
 local status=f:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall'); status:SetPoint('TOPLEFT',450,-152); status:SetText('Enter expression or use keypad')
 local buttons={}; local fresh=false
@@ -50,13 +61,26 @@ for n,k in ipairs(keys) do local key=k; button(key,70,36,450+((n-1)%4)*76,-180-m
 local eq=button('=',298,36,450,-398,evaluate)
 local themeButton=button('Theme',155,23,620,-12,function() ForeverCraftDB.theme=ForeverCraftDB.theme%#themes+1; f:ApplyTheme() end)
 function f:ApplyTheme() local t=themes[ForeverCraftDB.theme] or themes[1]; self:SetBackdropColor(unpack(t[2])); self:SetBackdropBorderColor(unpack(t[4])); heading:SetTextColor(unpack(t[4])); for _,b in ipairs(buttons) do b:SetBackdropColor(unpack(t[3])) end; eq:SetBackdropColor(t[4][1]*0.45,t[4][2]*0.45,t[4][3]*0.45,1); themeButton:SetText('Theme: '..t[1]); if t[1]=='Light' then status:SetTextColor(0.1,0.1,0.1) else status:SetTextColor(1,1,1) end end
-f:SetScript('OnDragStart',function(self) self:StartMoving() end)
-f:SetScript('OnDragStop',function(self) self:StopMovingOrSizing(); local p,_,rp,x,y=self:GetPoint(); ForeverCraftDB.position={p,rp,x,y} end)
+local dragging=false
+local function stopDrag()
+ if not dragging then return end
+ dragging=false; f:StopMovingOrSizing(); local p,_,rp,x,y=f:GetPoint(); ForeverCraftDB.position={p,rp,x,y}
+end
+f:SetScript('OnDragStart',function(self) if inCombat() then return end; dragging=true; self:StartMoving() end)
+f:SetScript('OnDragStop',stopDrag)
 display:SetScript('OnEnterPressed',function(self) evaluate(); self:HighlightText() end)
 display:SetScript('OnEscapePressed',function(self) self:ClearFocus() end)
 display:SetScript('OnTextChanged',function(self,user) if user then fresh=false end end)
 tinsert(UISpecialFrames,'ForeverCraftFrame')
-local init=CreateFrame('Frame'); init:RegisterEvent('ADDON_LOADED'); init:SetScript('OnEvent',function(self,_,name) if name~='ForeverCraft' then return end; if ForeverCalcDB and not ForeverCraftDB then ForeverCraftDB=ForeverCalcDB end; ForeverCalcDB=nil; if ForeverCalcRecipes and not ForeverCraftRecipes then ForeverCraftRecipes=ForeverCalcRecipes end; ForeverCalcRecipes=nil; ForeverCraftDB=ForeverCraftDB or {}; ForeverCraftDB.theme=tonumber(ForeverCraftDB.theme) or 1; if not themes[ForeverCraftDB.theme] then ForeverCraftDB.theme=1 end; local p=ForeverCraftDB.position; if p then f:ClearAllPoints(); f:SetPoint(p[1],UIParent,p[2],p[3],p[4]) end; f:ApplyTheme(); if f.RestoreHeight then f:RestoreHeight() end; self:UnregisterEvent('ADDON_LOADED') end)
+local combatEvents=CreateFrame('Frame'); combatEvents:RegisterEvent('PLAYER_REGEN_DISABLED'); combatEvents:RegisterEvent('PLAYER_REGEN_ENABLED')
+combatEvents:SetScript('OnEvent',function(_,event)
+ -- Escape would try to hide the locked window, so leave it out of that list during combat.
+ for i=#UISpecialFrames,1,-1 do if UISpecialFrames[i]=='ForeverCraftFrame' then table.remove(UISpecialFrames,i) end end
+ if event=='PLAYER_REGEN_DISABLED' then stopDrag(); if f.StopResize then f.StopResize() end; return end
+ tinsert(UISpecialFrames,'ForeverCraftFrame')
+ local action=afterCombat; afterCombat=nil; if action then action() end
+end)
+local init=CreateFrame('Frame'); init:RegisterEvent('ADDON_LOADED'); init:SetScript('OnEvent',function(self,_,name) if name~='ForeverCraft' then return end; if ForeverCalcDB and not ForeverCraftDB then ForeverCraftDB=ForeverCalcDB end; ForeverCalcDB=nil; if ForeverCalcRecipes and not ForeverCraftRecipes then ForeverCraftRecipes=ForeverCalcRecipes end; ForeverCalcRecipes=nil; if type(ForeverCraftRecipes)=='table' then for k,r in pairs(ForeverCraftRecipes) do if type(r)~='table' or type(r.name)~='string' then ForeverCraftRecipes[k]=nil elseif type(r.mats)~='table' then r.mats={}; r.incomplete=true end end end; ForeverCraftDB=ForeverCraftDB or {}; ForeverCraftDB.theme=tonumber(ForeverCraftDB.theme) or 1; if not themes[ForeverCraftDB.theme] then ForeverCraftDB.theme=1 end; local p=ForeverCraftDB.position; if p then f:ClearAllPoints(); f:SetPoint(p[1],UIParent,p[2],p[3],p[4]) end; f:ApplyTheme(); if f.RestoreHeight then f:RestoreHeight() end; self:UnregisterEvent('ADDON_LOADED') end)
 SLASH_FOREVERCRAFT1='/calc'; SLASH_FOREVERCRAFT2='/craft'; SlashCmdList.FOREVERCRAFT=function(msg) msg=msg:lower():match('^%s*(.-)%s*$'); if msg=='reset' then f:ClearAllPoints(); f:SetPoint('CENTER'); f:SetHeight(510); ForeverCraftDB.height=nil; ForeverCraftDB.position=nil; f:Show() elseif msg=='theme' then ForeverCraftDB.theme=ForeverCraftDB.theme%#themes+1; f:ApplyTheme(); f:Show() elseif f:IsShown() then f:Hide() else f:Show() end end
 
 
@@ -156,7 +180,60 @@ local function cleanProfession(n)
 end
 local function professionName(pi)
  if type(pi)=='string' then return cleanProfession(pi) end
- if type(pi)=='table' then return skillNames[pi.parentProfessionID] or skillNames[pi.professionID] or cleanProfession(pi.parentProfessionName) or cleanProfession(pi.professionName) or enumNames[pi.profession] or cleanProfession(pi.name) end
+ if type(pi)~='table' then return nil end
+ -- With no profession open the client returns a blank record whose profession enum is 0,
+ -- which is First Aid. Only trust a record that names a real skill line.
+ local id,parent=tonumber(pi.professionID) or 0,tonumber(pi.parentProfessionID) or 0
+ if id<=0 and parent<=0 then return nil end
+ return skillNames[parent] or skillNames[id] or cleanProfession(pi.parentProfessionName) or cleanProfession(pi.professionName) or enumNames[pi.profession] or cleanProfession(pi.name)
+end
+-- The character's professions, from all seven GetProfessions slots, keyed by the same
+-- English name the recipe cache uses so localized clients match too. Rebuilt on skill changes.
+local roster
+local function professions()
+ if roster then return roster end
+ local list={}
+ if GetProfessions and GetProfessionInfo then
+  local slots={call(GetProfessions)}
+  for k=1,10 do
+   if slots[k] then
+    local name,_,rank,cap,numSpells,offset,skillLine=call(GetProfessionInfo,slots[k])
+    local key=skillNames[skillLine] or cleanProfession(name)
+    if key then list[#list+1]={name=key,rank=rank,cap=cap,numSpells=numSpells,offset=offset,skillLine=skillLine} end
+   end
+  end
+ end
+ if #list>0 then roster=list end
+ return list
+end
+local function findProfession(name)
+ for _,p in ipairs(professions()) do if p.name==name then return p end end
+end
+-- The spell that opens a profession's crafting window, by spell ID from the spellbook
+-- (works in any client language); the English spell name is only a fallback.
+local craftingSpells={Blacksmithing='Blacksmithing',Mining='Smelting',['First Aid']='First Aid',Cooking='Cooking',Alchemy='Alchemy',Leatherworking='Leatherworking',Tailoring='Tailoring',Engineering='Engineering',Enchanting='Enchanting',Jewelcrafting='Jewelcrafting',Inscription='Inscription'}
+local function professionSpell(name)
+ local p=findProfession(name)
+ local book=C_SpellBook; local bank=Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player
+ local canShow=C_TradeSkillUI and C_TradeSkillUI.CanTradeSkillShowCraftingUI
+ if p and type(p.offset)=='number' and book and book.GetSpellBookItemInfo and bank and canShow then
+  for k=1,math.max(1,tonumber(p.numSpells) or 1) do
+   local info=call(book.GetSpellBookItemInfo,p.offset+k,bank)
+   local id=type(info)=='table' and info.spellID
+   if id and call(canShow,id) then return id end
+  end
+ end
+ -- A cached profession the character no longer knows has nothing to cast.
+ if not p and #professions()>0 then return nil end
+ return craftingSpells[name]
+end
+-- The profession whose recipes the client is serving right now, if any. The native
+-- window closes the trade skill when it hides, so a hidden window means none.
+local function activeProfession()
+ local frame=_G.ProfessionsFrame or _G.TradeSkillFrame
+ if frame and not frame:IsShown() then return nil end
+ local api=C_TradeSkillUI or {}
+ return professionName(call(api.GetBaseProfessionInfo)) or professionName(call(api.GetChildProfessionInfo))
 end
 local function recipeProfession(id,info)
  local api=C_TradeSkillUI or {}
@@ -165,31 +242,27 @@ local function recipeProfession(id,info)
  n=skillNames[parent] or skillNames[sid] or cleanProfession(name); if n then return n end
  if info and info.skillLineAbilityID then return cleanProfession(call(api.GetProfessionNameForSkillLineAbility,info.skillLineAbilityID)) end
 end
+-- Relabel cached recipes once per session (older versions could file them under the
+-- wrong profession). Runs again later only if the client had no data yet.
+local relabeled,relabelTries=false,0
+local function relabelCache()
+ if relabeled or not next(ForeverCraftRecipes or {}) then return end
+ local any=false; relabelTries=relabelTries+1
+ for id,r in pairs(ForeverCraftRecipes) do local n=type(id)=='number' and recipeProfession(id); if n then any=true; r.profession=n end end
+ relabeled=any or relabelTries>=3
+end
 local function learnedProfessions()
  local found={}; local function add(n) if type(n)=='string' and n~='' and n~='Unknown' then found[n]=true end end
- if GetProfessions and GetProfessionInfo then
-  local a,b,c,d,e,f=GetProfessions(); for _,idx in pairs({a,b,c,d,e,f}) do add(call(GetProfessionInfo,idx)) end
- end
- if GetNumSkillLines and GetSkillLineInfo then for i=1,GetNumSkillLines() do local n,header=GetSkillLineInfo(i); if not header then for _,known in pairs(skillNames) do if n==known then add(n) end end end end end
- for id,r in pairs(ForeverCraftRecipes or {}) do local n=type(id)=='number' and recipeProfession(id); if n then r.profession=n end; add(r.profession) end
+ for _,p in ipairs(professions()) do add(p.name) end
+ relabelCache()
+ for _,r in pairs(ForeverCraftRecipes or {}) do add(r.profession) end
  return found
 end
 local professionHeader=f:CreateFontString(nil,'OVERLAY','GameFontNormal')
 professionHeader:SetPoint('TOPLEFT',165,-16); professionHeader:SetWidth(445); professionHeader:SetJustifyH('CENTER')
 local function updateProfessionHeader()
  local ranks={}
- local function add(name,rank,cap)
-  name=cleanProfession(name)
-  if name and type(rank)=='number' then ranks[name]={rank,cap} end
- end
- if GetProfessions and GetProfessionInfo then
-  local a,b,c,d,e,g=call(GetProfessions)
-  for _,idx in pairs({a,b,c,d,e,g}) do local name,_,rank,cap=call(GetProfessionInfo,idx); add(name,rank,cap) end
- end
- if GetNumSkillLines and GetSkillLineInfo then
-  local known=learnedProfessions()
-  for i=1,(call(GetNumSkillLines) or 0) do local name,header,_,rank,_,_,cap=call(GetSkillLineInfo,i); if not header and known[name] then add(name,rank,cap) end end
- end
+ for _,p in ipairs(professions()) do if type(p.rank)=='number' then ranks[p.name]={p.rank,p.cap} end end
  local name=prof~='All' and prof or nil
  if not name then for k,v in pairs(ranks) do if not name or v[1]>ranks[name][1] or (v[1]==ranks[name][1] and k<name) then name=k end end end
  local v=name and ranks[name]
@@ -218,10 +291,17 @@ local function itemIcon(id)
  local _,_,_,_,_,_,_,_,_,texture=call(GetItemInfo,id); if texture then return texture end
  call(api.RequestLoadItemDataByID,id)
 end
+local outputTried={}
 local function outputItem(r)
  local api=C_TradeSkillUI or {}
  local link=r.outputLink
- if not link and r.id then local l=call(api.GetRecipeItemLink,r.id); if type(l)=='string' and l:match('item:%d+') then link=l; r.outputLink=l end end
+ -- Ask the client once per recipe per session; this runs for every visible row.
+ if not link and not r.outputItemID and type(r.id)=='number' and not outputTried[r.id] then
+  outputTried[r.id]=true
+  local l=call(api.GetRecipeItemLink,r.id)
+  if type(l)~='string' then local out=call(api.GetRecipeOutputItemData,r.id); if type(out)=='table' then l=out.hyperlink; if out.itemID then r.outputItemID=out.itemID end end end
+  if type(l)=='string' and l:match('item:%d+') then link=l; r.outputLink=l end
+ end
  local id=tonumber(r.outputItemID) or (type(link)=='string' and tonumber(link:match('item:(%d+)')))
  if id then r.outputItemID=id end
  return id,link
@@ -282,12 +362,15 @@ local updateLoadButton
 local function recipeIsActive(r)
  local api=C_TradeSkillUI or {}
  local frame=_G.ProfessionsFrame or _G.TradeSkillFrame
- if frame and not frame:IsShown() then return false end
- local active=professionName(call(api.GetBaseProfessionInfo)) or professionName(call(api.GetChildProfessionInfo))
+ if not frame or not frame:IsShown() then return false end
+ local active=activeProfession()
  if active and r.profession and active~=r.profession then return false end
  local ids=call(api.GetAllRecipeIDs)
- if type(ids)=='table' then for _,id in pairs(ids) do if id==r.id then return true end end end
- return false
+ if type(ids)=='table' then for _,id in pairs(ids) do if id==r.id then return true end end; return false end
+ -- Without the full list, trust the client's own record once the open profession matches.
+ if not active then return false end
+ local info=call(api.GetRecipeInfo,r.id)
+ return type(info)=='table' and info.learned==true
 end
 local function craftCheck()
  local r=selected; local q=tonumber(qty:GetText()) or 0
@@ -339,13 +422,17 @@ end)
 local trackingEvents=CreateFrame('Frame'); pcall(trackingEvents.RegisterEvent,trackingEvents,'TRACKED_RECIPE_UPDATE'); trackingEvents:SetScript('OnEvent',updateTracking)
 
 
+-- Background updates redraw the same recipe; keep the copy box and scroll position then.
+local refreshKey
+f:HookScript('OnHide',function() refreshKey=nil end)
 refresh=function()
- for _,b in ipairs(materialRows) do b:Hide() end; copy:Hide(); copyText=''; title:SetText(selected and (selected.name..(readyCount(selected)>0 and (' ['..readyCount(selected)..']') or '')) or 'Select a recipe'); sub:SetText(selected and (selected.profession or 'Cached recipe') or ''); result:SetText(''); mc:SetHeight(1)
+ local key=tostring(selectedID)..':'..qty:GetText(); local same=key==refreshKey; refreshKey=key; local materialScroll=ms:GetVerticalScroll()
+ for _,b in ipairs(materialRows) do b:Hide() end; if not same then copy:Hide() end; copyText=''; title:SetText(selected and (selected.name..(readyCount(selected)>0 and (' ['..readyCount(selected)..']') or '')) or 'Select a recipe'); sub:SetText(selected and (selected.profession or 'Cached recipe') or ''); result:SetText(''); mc:SetHeight(1)
  productStar:SetShown(selected~=nil); setStarState(productStar, selectedID and favorites()[favKey(selectedID)]); updateCraftButton(); updateTracking(); copyButton:SetEnabled(selected~=nil); local r=selected; if r then product.icon:SetTexture(recipeIcon(r)); product.icon:Show(); local a,b,c,d=difficulty(r); title:SetTextColor(a,b,c); sub:SetText((r.profession or 'Cached recipe')..' | '..d..(r.canSkillUp==false and ' (no skill-up)' or '')) else product.icon:Hide(); hideRecipeTooltip(product); title:SetTextColor(1,.82,0) end; local q=tonumber(qty:GetText()) or 0; if not r or q<1 then return end; if not r.min or r.min<1 then result:SetText('Recipe yield unavailable'); return end
  local n=math.ceil(q/r.min); local hi=r.max or r.min; result:SetText('Yield: '..r.min..(hi>r.min and ('-'..hi) or '')..'   |   Crafts: '..n..'\nOutput: '..n*r.min..(hi>r.min and ('-'..n*hi) or ''))
  local lines={r.name}; for i,m in ipairs(r.mats) do local b=materialRows[i]; if not b then b=CreateFrame('Button',nil,mc); b:SetSize(308,34); b:SetPoint('TOPLEFT',0,-(i-1)*36); b.icon=b:CreateTexture(nil,'ARTWORK'); b.icon:SetSize(28,28); b.icon:SetPoint('LEFT'); b.text=label(b,34,-3,''); b.text:SetWidth(270); b.text:SetJustifyH('LEFT'); b:SetScript('OnEnter',function(self) if self.item then GameTooltip:SetOwner(self,'ANCHOR_RIGHT'); GameTooltip:SetItemByID(self.item); GameTooltip:Show() end end); b:SetScript('OnLeave',function() GameTooltip:Hide() end); materialRows[i]=b end
  local names={}; for _,id in ipairs(m.ids) do names[#names+1]=itemName(id) end; local needed=n*m.count; local owned=bagCount(m.ids); local text=owned..'/'..needed..' x '..(#names>0 and table.concat(names,' OR ') or 'Unknown reagent'); b.text:SetText(text); b.item=m.ids[1]; b.icon:SetTexture(itemIcon(b.item) or 134400); b:Show(); lines[#lines+1]=needed..' x '..(#names>0 and table.concat(names,' OR ') or 'Unknown reagent') end
- if r.incomplete then result:SetText(result:GetText()..' (incomplete data)') end; mc:SetHeight(math.max(1,#r.mats*36)); ms:SetVerticalScroll(0); copyText=table.concat(lines,'; ')
+ if r.incomplete then result:SetText(result:GetText()..' (incomplete data)') end; mc:SetHeight(math.max(1,#r.mats*36)); ms:SetVerticalScroll(same and materialScroll or 0); copyText=table.concat(lines,'; ')
 end
 local mode
 filter=function(reset)
@@ -404,10 +491,26 @@ safeScan=function() local ok,n,p=pcall(scan); if not ok then scanStatus:SetText(
 local discovery={status='Select a profession from the dropdown',serial=0}
 
 -- Visual-only suppression: keep the native frame shown and its data source alive.
+-- A see-through window still catches mouse clicks, so it is also parked off screen.
+-- Its own position is remembered and put back when it is shown again.
 local nativeSession=false
 local nativeFrames={}
+local function savePoints(frame)
+ local points={}
+ for k=1,(frame:GetNumPoints() or 0) do points[k]={frame:GetPoint(k)} end
+ return points
+end
 local function restoreNative()
- for frame,alpha in pairs(nativeFrames) do pcall(frame.SetAlpha,frame,alpha) end
+ for frame,saved in pairs(nativeFrames) do
+  pcall(frame.SetAlpha,frame,saved.alpha)
+  if saved.points and #saved.points>0 then
+   pcall(function()
+    frame:ClearAllPoints()
+    for _,p in ipairs(saved.points) do frame:SetPoint(unpack(p)) end
+    frame:SetClampedToScreen(saved.clamped)
+   end)
+  end
+ end
  nativeFrames={}
 end
 local function suppressNative()
@@ -416,8 +519,15 @@ local function suppressNative()
  for _,name in ipairs({'ProfessionsFrame','TradeSkillFrame'}) do
   local frame=_G[name]
   if frame and frame.GetAlpha and frame.SetAlpha then
-   if nativeFrames[frame]==nil then nativeFrames[frame]=frame:GetAlpha() end
+   local saved=nativeFrames[frame]
+   if not saved then saved={alpha=frame:GetAlpha(),clamped=frame:IsClampedToScreen()}; nativeFrames[frame]=saved end
    if frame:GetAlpha()~=0 then frame:SetAlpha(0) end
+   -- The game re-lays out its windows when others open; park it again each time.
+   local x=frame:GetRight()
+   if frame:IsShown() and (frame:GetNumPoints() or 0)>0 and (not x or x>-100) then
+    saved.points=savePoints(frame)
+    pcall(function() frame:SetClampedToScreen(false); frame:ClearAllPoints(); frame:SetPoint('TOPRIGHT',UIParent,'TOPLEFT',-4000,0) end)
+   end
   end
  end
 end
@@ -437,8 +547,9 @@ f:HookScript('OnHide',function()
  local owned=nativeSession and ForeverCraftDB and not ForeverCraftDB.showNative
  nativeSession=false
  if owned and not (InCombatLockdown and InCombatLockdown()) then
+  -- Close through the game's window manager so its layout stays correct.
   for frame in pairs(nativeFrames) do
-   if frame:IsShown() and type(frame.Hide)=='function' then pcall(frame.Hide,frame) end
+   if frame:IsShown() then if HideUIPanel then pcall(HideUIPanel,frame) else pcall(frame.Hide,frame) end end
   end
  end
  restoreNative()
@@ -453,7 +564,6 @@ end)
 
 -- Each dropdown entry is its own secure spell button, not a proxy click.
 local professionButtons={}
-local craftingSpells={Blacksmithing='Blacksmithing',Mining='Smelting',['First Aid']='First Aid',Cooking='Cooking',Alchemy='Alchemy',Leatherworking='Leatherworking',Tailoring='Tailoring',Engineering='Engineering',Enchanting='Enchanting',Jewelcrafting='Jewelcrafting',Inscription='Inscription'}
 -- In the combined library, use a separate secure activation click before crafting.
 -- Never auto-craft from a delayed callback or change the combined filter.
 local loadButton=CreateFrame('Button',nil,craft,'SecureActionButtonTemplate,SecureHandlerStateTemplate,UIPanelButtonTemplate')
@@ -461,27 +571,32 @@ loadButton:SetSize(155,24); loadButton:SetPoint('BOTTOMLEFT',craft,'BOTTOMLEFT',
 loadButton:SetFrameLevel(craftButton:GetFrameLevel()+2); loadButton:RegisterForClicks('AnyUp','AnyDown'); loadButton:Hide()
 loadButton:SetAttribute('_onstate-combat',[[ if newstate == 'combat' then self:SetAttribute('type',nil); self:Hide() else self:SetAttribute('type','spell') end ]])
 if RegisterStateDriver then RegisterStateDriver(loadButton,'combat','[combat] combat; normal') end
+local function scanSoon() if C_Timer and C_Timer.After then C_Timer.After(.5,safeScan); C_Timer.After(2,safeScan) else safeScan() end end
 loadButton:HookScript('PreClick',function() nativeSession=true; suppressNative() end)
 loadButton:HookScript('PostClick',function(self,_,down)
  if down then return end
  discovery.status='Secure recipe activation: '..(self.profession or '?'); discovery.blocked=false
  nativeSession=true; suppressNative(); scanStatus:SetText('Loading '..(self.profession or 'profession')..'; then click Craft')
- if C_Timer and C_Timer.After then C_Timer.After(.5,safeScan); C_Timer.After(2,safeScan) else safeScan() end
+ scanSoon()
 end)
 loadButton:SetScript('OnEnter',function(self) GameTooltip:SetOwner(self,'ANCHOR_CURSOR'); GameTooltip:SetText('Load '..(self.profession or 'profession')..' before crafting'); GameTooltip:Show() end)
 loadButton:SetScript('OnLeave',hideRecipeTooltip)
+-- Offer the load click whenever the selected recipe's profession is not the open one,
+-- whatever the filter and whether or not the bags already hold the materials.
 updateLoadButton=function(action,r)
- if InCombatLockdown and InCombatLockdown() then return end
- local spell=r and craftingSpells[r.profession]
- if prof=='All' and action=='load' and spell and readyCount(r)>=math.ceil((tonumber(qty:GetText()) or 0)/r.min) then
-  loadButton.profession=r.profession
+ if inCombat() then return end
+ local name=r and r.profession
+ local spell=action=='load' and name and activeProfession()~=name and professionSpell(name)
+ if spell then
+  loadButton.profession=name
   if loadButton:GetAttribute('spell')~=spell then loadButton:SetAttribute('spell',spell) end
-  loadButton:SetAttribute('type','spell'); loadButton:SetText('Load '..r.profession); loadButton:Show()
- else loadButton:Hide() end
+  if loadButton:GetAttribute('type')~='spell' then loadButton:SetAttribute('type','spell') end
+  loadButton:SetText('Load '..name); loadButton:Show()
+ elseif loadButton:IsShown() then loadButton:Hide() end
 end
 local function selectProfession(name)
  prof=name; profButton:SetText(name=='All' and 'All professions' or name)
- if profMenu then profMenu:Hide() end
+ if profMenu and not inCombat() then profMenu:Hide() end
  filter(true)
 end
 buildProfessionMenu=function()
@@ -494,40 +609,53 @@ buildProfessionMenu=function()
  for name in pairs(known) do if name~='Other recipes' then list[#list+1]=name end end
  table.sort(list); table.insert(list,1,'All'); if known['Other recipes'] then list[#list+1]='Other recipes' end
  for _,button in pairs(professionButtons) do button:Hide() end
+ local active=activeProfession()
+ local totals={}; for _,r in pairs(ForeverCraftRecipes or {}) do if r.profession then totals[r.profession]=(totals[r.profession] or 0)+1 end; totals.All=(totals.All or 0)+1 end
  for i,name in ipairs(list) do
-  local button=professionButtons[name]; local spell=craftingSpells[name]
+  local spell=name~='All' and name~='Other recipes' and professionSpell(name) or nil
+  local key=name..(spell and '#secure' or '#plain')
+  local button=professionButtons[key]
   if not button then
    if spell then
     button=CreateFrame('Button',nil,profMenu,'SecureActionButtonTemplate')
     button:SetNormalFontObject('GameFontHighlight'); button:SetHighlightTexture('Interface\\QuestFrame\\UI-QuestTitleHighlight','ADD')
-    button:RegisterForClicks('AnyUp','AnyDown'); button:SetAttribute('type','spell'); button:SetAttribute('spell',spell)
+    button:RegisterForClicks('AnyUp','AnyDown')
     button:HookScript('PreClick',function() nativeSession=true; suppressNative() end)
     button:HookScript('PostClick',function(self,_,down)
      if down then return end
      discovery.status='Secure dropdown: '..self.profession; discovery.blocked=false; nativeSession=true; suppressNative()
      selectProfession(self.profession)
-     if C_Timer and C_Timer.After then C_Timer.After(.5,safeScan); C_Timer.After(2,safeScan) else safeScan() end
+     scanSoon()
     end)
    else
     button=cb(profMenu,'',205,3,-3,function(self) selectProfession(self.profession) end)
    end
-   button.profession=name; professionButtons[name]=button
+   button.profession=name; professionButtons[key]=button
   end
-  local total=0; for _,r in pairs(ForeverCraftRecipes or {}) do if name=='All' or r.profession==name then total=total+1 end end
+  if spell then
+   if button:GetAttribute('spell')~=spell then button:SetAttribute('spell',spell) end
+   -- Casting the spell of the profession that is already open would close its window.
+   button:SetAttribute('type',active~=name and 'spell' or nil)
+  end
   button:SetSize(205,24); button:ClearAllPoints(); button:SetPoint('TOPLEFT',3,-3-(i-1)*25)
-  button:SetText((name=='All' and 'All professions' or name)..' ('..total..')'); button:Show()
+  button:SetText((name=='All' and 'All professions' or name)..' ('..(totals[name] or 0)..')'); button:Show()
  end
  profMenu:SetSize(211,#list*25+6)
 end
 local openWatch=CreateFrame('Frame')
-for _,e in ipairs({'ADDON_ACTION_BLOCKED','ADDON_ACTION_FORBIDDEN','PLAYER_REGEN_ENABLED','SKILL_LINES_CHANGED'}) do pcall(openWatch.RegisterEvent,openWatch,e) end
+for _,e in ipairs({'ADDON_ACTION_BLOCKED','ADDON_ACTION_FORBIDDEN','PLAYER_REGEN_ENABLED','SKILL_LINES_CHANGED','SPELLS_CHANGED','TRADE_SKILL_SHOW','TRADE_SKILL_CLOSE'}) do pcall(openWatch.RegisterEvent,openWatch,e) end
 openWatch:SetScript('OnEvent',function(_,event,addon,action)
- if event=='PLAYER_REGEN_ENABLED' or event=='SKILL_LINES_CHANGED' then if f:IsShown() then buildProfessionMenu() end; return end
+ if event=='SKILL_LINES_CHANGED' or event=='SPELLS_CHANGED' then roster=nil end
+ if event=='PLAYER_REGEN_ENABLED' or event=='SKILL_LINES_CHANGED' or event=='SPELLS_CHANGED' or event=='TRADE_SKILL_SHOW' or event=='TRADE_SKILL_CLOSE' then
+  -- Keep each dropdown entry's cast in step with which profession is open.
+  if f:IsShown() then if C_Timer and C_Timer.After then C_Timer.After(0,buildProfessionMenu) else buildProfessionMenu() end end
+  return
+ end
  if addon=='ForeverCalc' or addon=='ForeverCraft' then discovery.blocked=true; discovery.status=event..' '..tostring(action); scanStatus:SetText('Profession action blocked; use spellbook') end
 end)
 search:SetScript('OnTextChanged',function() filter(true) end); qty:SetScript('OnTextChanged',refresh)
 local tab1,tab2
-mode=function(on) craft:SetShown(on); display:SetShown(not on); status:SetShown(not on); for _,b in ipairs(buttons) do if b~=themeButton and b~=tab1 and b~=tab2 then b:SetShown(not on) end end; if on then display:ClearFocus(); refresh() else qty:ClearFocus(); copy:ClearFocus() end end
+mode=function(on) if waitForCombat(function() mode(on) end,'the tab will switch when combat ends.') then return end; refreshKey=nil; craft:SetShown(on); display:SetShown(not on); status:SetShown(not on); for _,b in ipairs(buttons) do if b~=themeButton and b~=tab1 and b~=tab2 then b:SetShown(not on) end end; if on then display:ClearFocus(); refresh() else qty:ClearFocus(); copy:ClearFocus() end end
  tab1=button('Crafting Calc',150,28,449,-59,function() mode(true) end); tab2=button('Standard Calc',150,28,602,-59,function() mode(false) end); tab1:SetFrameLevel(craft:GetFrameLevel()+2); tab2:SetFrameLevel(craft:GetFrameLevel()+2)
 local originalTheme=f.ApplyTheme
 local plainBackdrop={bgFile='Interface\\Buttons\\WHITE8X8',edgeFile='Interface\\Buttons\\WHITE8X8',edgeSize=1}
@@ -553,11 +681,12 @@ local grip=CreateFrame('Button',nil,f); f.resizeGrip=grip
  function f:RestoreHeight() self:SetHeight(math.max(510,math.min(tonumber(ForeverCraftDB.height) or 510,math.max(510,UIParent:GetHeight()-20)))) end
  local function stopResize(self)
   if not dragY then return end
-  dragY=nil; self:SetScript('OnUpdate',nil); ForeverCraftDB.height=f:GetHeight()
+  dragY=nil; grip:SetScript('OnUpdate',nil); ForeverCraftDB.height=f:GetHeight()
   local p,_,rp,x,y=f:GetPoint(); ForeverCraftDB.position={p,rp,x,y}
  end
+ f.StopResize=stopResize
  grip:SetScript('OnMouseDown',function(self,button)
-  if button~='LeftButton' then return end
+  if button~='LeftButton' or inCombat() then return end
   GameTooltip:Hide(); local scale=f:GetEffectiveScale(); local _,y=GetCursorPosition()
   local xTop,yTop=f:GetLeft(),f:GetTop(); if not xTop or not yTop then return end
   f:ClearAllPoints(); f:SetPoint('TOPLEFT',UIParent,'BOTTOMLEFT',xTop,yTop)
@@ -569,8 +698,15 @@ local grip=CreateFrame('Button',nil,f); f.resizeGrip=grip
  end)
  grip:SetScript('OnMouseUp',stopResize); grip:SetScript('OnHide',stopResize)
 
-local events=CreateFrame('Frame'); for _,e in ipairs({'TRADE_SKILL_SHOW','TRADE_SKILL_LIST_UPDATE','TRADE_SKILL_DATA_SOURCE_CHANGED','TRADE_SKILL_UPDATE','TRADE_SKILL_DATA_SOURCE_CHANGED','TRADE_SKILL_DETAILS_UPDATE','SKILL_LINES_CHANGED'}) do pcall(events.RegisterEvent,events,e) end; events:SetScript('OnEvent',function() if C_Timer and C_Timer.After then C_Timer.After(.3,safeScan); C_Timer.After(1.5,safeScan) else safeScan() end end)
-f:SetScript('OnShow',function() selectedID=selectedID or ForeverCraftDB.selectedID; if not selectedID and ForeverCraftRecipes then selectedID=next(ForeverCraftRecipes) end; mode(true); filter(false) end)
+local events=CreateFrame('Frame'); for _,e in ipairs({'TRADE_SKILL_SHOW','TRADE_SKILL_LIST_UPDATE','TRADE_SKILL_DATA_SOURCE_CHANGED','TRADE_SKILL_UPDATE','TRADE_SKILL_DETAILS_UPDATE','SKILL_LINES_CHANGED'}) do pcall(events.RegisterEvent,events,e) end; 
+-- Profession events arrive in bursts; one early scan and one late scan cover the whole burst.
+local earlyScan,lateScan=false,false
+events:SetScript('OnEvent',function()
+ if not (C_Timer and C_Timer.After) then safeScan(); return end
+ if not earlyScan then earlyScan=true; C_Timer.After(.3,function() earlyScan=false; safeScan() end) end
+ if not lateScan then lateScan=true; C_Timer.After(1.5,function() lateScan=false; safeScan() end) end
+end)
+f:HookScript('OnShow',function() selectedID=selectedID or ForeverCraftDB.selectedID; if not selectedID and ForeverCraftRecipes then selectedID=next(ForeverCraftRecipes) end; mode(true); filter(false) end)
 local oldSlash=SlashCmdList.FOREVERCRAFT; SlashCmdList.FOREVERCRAFT=function(msg) local m=msg:lower():match('^%s*(.-)%s*$'); if m=='craft' or m=='math' then f:Show(); mode(m=='craft'); filter(false) else oldSlash(msg) end end
 
 local itemEvents=CreateFrame('Frame'); local pending=false
@@ -602,13 +738,14 @@ SlashCmdList.FOREVERCRAFT=function(msg)
   local groups={}; local seen={}; for _,list in pairs({all=ids,filtered=filtered}) do if type(list)=='table' then for _,id in pairs(list) do if not seen[id] then seen[id]=true; local ri=call(api.GetRecipeInfo,id); if ri and ri.learned then local n=recipeProfession(id,ri) or 'Unclassified'; groups[n]=(groups[n] or 0)+1 end end end end end; for n,v in pairs(groups) do print('ForeverCraft API learned: '..n..' = '..v) end
   print('ForeverCraft native: session='..tostring(nativeSession)..' showNative='..tostring(ForeverCraftDB.showNative)..' suppressed='..tostring(next(nativeFrames)~=nil))
   print('ForeverCraft discovery: '..discovery.status..' blocked='..tostring(discovery.blocked)..' selected='..prof)
+  roster=nil; for _,p in ipairs(professions()) do print('ForeverCraft profession: '..p.name..' skillLine='..tostring(p.skillLine)..' rank='..tostring(p.rank)..' spell='..tostring(professionSpell(p.name))..(activeProfession()==p.name and ' (open)' or '')) end
   local known={}; for name in pairs(learnedProfessions()) do known[#known+1]=name end; table.sort(known); print('ForeverCraft known professions: '..(#known>0 and table.concat(known,', ') or 'none detected'))
   print('ForeverCraft probe: OpenTradeSkill='..type(api.OpenTradeSkill)..' legacy='..type(GetNumTradeSkills)..' legacyLine='..tostring((call(GetTradeSkillLine))))
   if type(filtered)=='table' then for i=1,math.min(3,#filtered) do local ri=call(api.GetRecipeInfo,filtered[i]); if ri then print('ForeverCraft filtered: '..tostring(ri.name)..' / '..tostring((recipeProfession(filtered[i],ri)))..' learned='..tostring(ri.learned)..' difficulty='..tostring(ri.relativeDifficulty)) end end end
   local sample=(type(filtered)=='table' and filtered[1]) or (type(ids)=='table' and ids[1]) or (type(filtered)=='table' and filtered[1]); local info=sample and call(api.GetRecipeInfo,sample)
   if info then print('ForeverCraft sample: '..tostring(info.name)..' difficulty='..tostring(info.relativeDifficulty)..' learned='..tostring(info.learned)..' canSkillUp='..tostring(info.canSkillUp)) end
- else priorSlash(msg) end
+ elseif not waitForCombat(function() priorSlash(msg) end,f:IsShown() and 'the window will update when combat ends.' or 'the window will open when combat ends.') then priorSlash(msg) end
 end
 
-local craftUpdates=CreateFrame('Frame'); craftUpdates:RegisterEvent('BAG_UPDATE'); craftUpdates:SetScript('OnEvent',function() inventory={}; if f:IsShown() then filter(false) end end)
+local craftUpdates=CreateFrame('Frame'); craftUpdates:RegisterEvent('BAG_UPDATE_DELAYED'); craftUpdates:SetScript('OnEvent',function() inventory={}; if f:IsShown() then filter(false) end end)
 local craftPoll=0; craftUpdates:SetScript('OnUpdate',function(_,dt) if not f:IsShown() then return end; craftPoll=craftPoll+dt; if craftPoll>=0.5 then craftPoll=0; updateCraftButton(); updateTracking() end end)
