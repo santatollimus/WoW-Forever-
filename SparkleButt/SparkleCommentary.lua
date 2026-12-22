@@ -129,7 +129,8 @@ local function scan()
 end
 local function setEnabled(on)
  enabled=on;SparkleButtDB=SparkleButtDB or {};SparkleButtDB.commentaryEnabled=on
- clear();if SparkleButtRefreshSelector then SparkleButtRefreshSelector() end
+ clear();if not on and SparkleExpressionClear then SparkleExpressionClear("mana") end -- water alerts go quiet too
+ if SparkleButtRefreshSelector then SparkleButtRefreshSelector() end
 end
 function SparkleCommentaryToggle() setEnabled(not enabled) end
 function SparkleCommentaryCommand(arg)

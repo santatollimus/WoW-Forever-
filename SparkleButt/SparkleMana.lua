@@ -89,7 +89,9 @@ end
 
 local function scan()
  local cfg=db()
- local off=cfg.enabled==false or cfg.manaAlerts==false or cfg.speechBubbles==false or not abrMana()
+ -- Water alerts are commentary: Sparkle Commentary OFF silences them (snack lines are not affected).
+ local talk=not SparkleCommentaryIsEnabled or SparkleCommentaryIsEnabled()
+ local off=cfg.enabled==false or cfg.manaAlerts==false or cfg.speechBubbles==false or not abrMana() or not talk
  local busy=read(InCombatLockdown)~=false or read(UnitIsDeadOrGhost,"player") or read(IsInRaid)
  local pending={}
  for i=1,SLOTS do

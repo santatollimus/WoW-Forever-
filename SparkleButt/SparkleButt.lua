@@ -1,4 +1,4 @@
--- SparkleButt v0.8.0: Druid and Warrior range bands + public Starfall Trail API.
+-- SparkleButt v0.8.1: Druid and Warrior range bands + public Starfall Trail API.
 -- Reads navigation only through Starfall Trail's documented public API.
 local ADDON = ...
 local MEDIA = "Interface\\AddOns\\SparkleButt\\Media\\"
@@ -1862,7 +1862,7 @@ events:SetScript("OnEvent",function(_,event,name)
             if not db.chase then Move(0) end
         end
         UpdateRouteRequest()
-        Say("v0.8.0 Druid and Warrior range bands + public Starfall Trail API ready. Click the top dot to cycle, or /sb wardrobe for the menu.")
+        Say("v0.8.1 Druid and Warrior range bands + public Starfall Trail API ready. Click the top dot to cycle, or /sb wardrobe for the menu.")
     end
 end)
 

@@ -272,3 +272,6 @@ Selective nameplate presentation moved to ABR alpha.54. /sb nameplates forwards 
 - No map pins. WoW does not expose the camera angle, so it is estimated from your facing and mouse movement, and learns your mouse sensitivity from right-dragging. Places where the game hides your facing (instances) use his usual screen spot.
 - `/sb ar level` (look at the horizon first), `/sb ar tilt 1.0`, `/sb ar flip`, `/sb ar live`, `/sb ar status`, `/sb ar forget`.
 - Camera constants and projection follow Starfall Trail by PxPerfectMike (MIT).
+
+## 0.8.1
+- Water (low-mana) alerts now follow Sparkle Commentary: turn commentary off and he stops asking people to drink. Snack lines still show as before.
