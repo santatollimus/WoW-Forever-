@@ -101,7 +101,8 @@ local function build()
   d.x,d.y=x*s,y*s
   self:ClearAllPoints();self:SetPoint('CENTER',UIParent,'BOTTOMLEFT',d.x,d.y)
  end)
- button:SetScript('OnClick',function() if not panel then makePanel() end;panel:SetShown(not panel:IsShown()) end)
+function A.toolboxToggle() if not panel then makePanel() end;panel:SetShown(not panel:IsShown()) end
+ button:SetScript('OnClick',function() A.toolboxToggle() end)
  button:SetScript('OnEnter',function(self) GameTooltip:SetOwner(self,'ANCHOR_LEFT');GameTooltip:SetText('ABR Toolbox');GameTooltip:AddLine('Click: open commands',1,1,1);GameTooltip:AddLine('Drag: move',1,1,1);GameTooltip:Show() end)
  button:SetScript('OnLeave',function() GameTooltip:Hide() end)
 end

@@ -22,7 +22,7 @@ local spells={
  {key='swiftmend',at=40,needsHot=true,ranks={18562}},
  {key='moonfire',at=0,hot=12,first=9,enemy=true,color={.62,.5,1},ranks={8921,8924,8925,8926,8927,8928,8929,9833,9834,9835,26987,26988}},
 }
-local defaults={size=34,always=false,x=0,y=-200,auras=true,bar=true,fxX=0,fxY=0,fxSize=100,hurt=true,hurtAt=50}
+local defaults={size=34,always=true,x=0,y=-200,auras=true,bar=true,fxX=0,fxY=0,fxSize=100,hurt=true,hurtAt=50,headsIcons=true,headsAuras=true}
 local db
 -- The health % a spell alerts at. Regrowth never waits longer than Healing Touch: if that is
 -- due and Regrowth is missing, both light up.
@@ -629,12 +629,14 @@ local function openPanel()
  header('Icon bar')
  check('Show the icon bar',function() return db.bar end,function(v) if later() then return end; db.bar=v; layout(); return true end)
  check('Always show (even out of combat)',function() return db.always end,function(v) if later() then return end; db.always=v; visibility(); return true end)
+ check('Heads-up borders on the icons',function() return db.headsIcons end,function(v) db.headsIcons=v; return true end)
  slider('Icon size',16,100,function() return db.size end,function(v) if InCombatLockdown() then return end; db.size=v; layout() end)
  header('When you are hurt')
  check('Red smoke brackets at the screen edges',function() return db.hurt end,function(v) db.hurt=v; return true end)
  slider('You: alert below',1,100,function() return db.hurtAt end,function(v) db.hurtAt=v end,function(v) return v..'%' end)
  header('Heal auras')
  check('Show heal auras on you',function() return db.auras end,function(v) db.auras=v; if not v then fxRoot:Hide() end; return true end)
+ check('Heads-up auras on you',function() return db.headsAuras end,function(v) db.headsAuras=v; return true end)
  -- Preview drop-down: which animation plays while this window is open.
  local choices={{'Rejuvenation','rejuv',false},{'Regrowth','regrowth',false},{'Healing Touch','touch',false},
   {'Rejuvenation, heads-up','rejuv',true},{'Regrowth, heads-up','regrowth',true},{'Healing Touch, heads-up','touch',true},{'All three, taking turns'},{'You are hurt: red brackets','hurt'}}
@@ -723,9 +725,9 @@ local function update()
    -- A heal only warns when they are hurt enough to need it again. The game judges
    -- hidden health, through this layer's opacity.
    local function soonAlpha() return (s.enemy or s.track and falling) and 1 or near and nearAlpha(s,on) or alertAlpha(s,on) end
-   if s.ending and pcall(function() s.heads:SetAlpha(soonAlpha()) end) then s.heads:Show()
+   if s.ending and db.headsIcons and pcall(function() s.heads:SetAlpha(soonAlpha()) end) then s.heads:Show()
    else s.heads:Hide() end
-   mirror(s,'soon',s.heads:IsShown(),soonAlpha)
+   mirror(s,'soon',s.ending and db.headsAuras,soonAlpha)
    if s.enemy and on=='target' and now-targetAt<.5 then wanted=false end -- let the check settle on a new enemy first
   end
   if up or noMana==true or not wanted or (s.needsHot and not anyHot) then s.alert:Hide()
@@ -764,6 +766,7 @@ events:SetScript('OnEvent',function(_,event,unit,a,b,c)
   for k,v in pairs(defaults) do if type(db[k])~=type(v) then db[k]=v end end
   for _,s in ipairs(spells) do if type(db[s.key])~='number' then db[s.key]=s.at end end
   db.warn=nil
+  if not db.alwaysOn then db.alwaysOn=true; db.always=true end -- 0.4.5: works in and out of combat
   if not db.moonfireAnyHealth then -- 20% used to be the default; now it alerts until the enemy dies
    db.moonfireAnyHealth=true; if db.moonfire==20 then db.moonfire=0 end
   end
@@ -867,6 +870,8 @@ SlashCmdList.BOONHEAL=function(msg)
  end end
  if InCombatLockdown() and (cmd=='size' or cmd=='always' or cmd=='reset' or cmd=='bar') then say('change that after combat.'); return end
  if cmd=='hurt' and n then db.hurtAt=math.max(1,math.min(100,math.floor(n))); if fxPanel then fxPanel.refresh() end; say('red brackets below '..db.hurtAt..'% of your health')
+ elseif cmd=='headsup' and arg=='icons' then db.headsIcons=not db.headsIcons; if fxPanel then fxPanel.refresh() end; say('heads-up borders '..(db.headsIcons and 'on' or 'off'))
+ elseif cmd=='headsup' and arg=='auras' then db.headsAuras=not db.headsAuras; if fxPanel then fxPanel.refresh() end; say('heads-up auras '..(db.headsAuras and 'on' or 'off'))
  elseif cmd=='hurt' then db.hurt=not db.hurt; if fxPanel then fxPanel.refresh() end; say('red brackets '..(db.hurt and 'on' or 'off'))
  elseif cmd=='aurasize' and n then for _,k in ipairs({'rejuv','regrowth','touch'}) do fxCfg(k).size=math.max(25,math.min(300,math.floor(n))) end; if fxPanel then fxPanel.refresh() end; say('all heal auras sized '..math.floor(n)..'%')
  elseif cmd=='size' and n then db.size=math.max(16,math.min(100,n)); layout(); say('size '..db.size)

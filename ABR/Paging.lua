@@ -87,7 +87,7 @@ local function setup()
  end
  proxy:SetAttribute('_onstate-bank',apply)
  proxy:SetAttribute('_onstate-context',apply)
- proxy:SetAttribute('state-bank','shield')
+ proxy:SetAttribute('state-bank','shield') -- always start on page 1, your own bars
  proxy:SetAttribute('rankmode',A.rankMode() and true or nil)
  -- Keep stance/form and special pages in charge of the main bar in the normal bank.
  -- Other manual native page commands are not supported while this experiment is enabled.
@@ -139,22 +139,25 @@ local function setup()
   say('equipment binding unavailable: '..tostring(err)..'; paging remains enabled')
  end
  -- Independent, non-interactive visual status. Never modifies protected buttons.
- local f=CreateFrame('Frame',nil,UIParent);f:SetSize(150,18);f:SetPoint('BOTTOMRIGHT',_G.MultiBarBottomRightButton12,'TOPRIGHT',0,3);f:EnableMouse(false)
- indicator=f:CreateFontString(nil,'OVERLAY','GameFontNormalSmall');indicator:SetAllPoints()
+ -- Just the page number, right of the main bar's up/down arrows (out of the camp button's way).
+ local f=CreateFrame('Frame',nil,UIParent);f:SetSize(40,18);f:EnableMouse(false);f:SetFrameStrata('HIGH')
+ local arrows=_G.MainActionBar and _G.MainActionBar.ActionBarPageNumber
+ if arrows then f:SetPoint('LEFT',arrows,'RIGHT',3,0) else f:SetPoint('BOTTOMRIGHT',_G.MultiBarBottomRightButton12,'TOPRIGHT',0,3) end
+ indicator=f:CreateFontString(nil,'OVERLAY','GameFontNormal');indicator:SetAllPoints();indicator:SetJustifyH('LEFT')
  local elapsed=0
  f:SetScript('OnUpdate',function(_,dt)
   elapsed=elapsed+dt;if elapsed<.2 then return end;elapsed=0
   local bank=proxy:GetAttribute('state-bank');local context=proxy:GetAttribute('state-context')
   if not A.public(bank) or not A.public(context) or type(context)~='string' then return end
-  if context:sub(1,1)=='s' then indicator:SetText('ABR: SPECIAL BAR')
+  if context:sub(1,1)=='s' then indicator:SetText('S')
   elseif A.rankMode() then
    local n=bank=='twohand' and 2 or bank=='rankb' and 3 or 1
    local rk=A.rankFor(n)
-   indicator:SetText((n==1 and '|cff99ccff' or '|cffd9a6ff')..'ABR: Page '..n..(rk and (' (Rank '..rk..')') or '')..'|r')
-  elseif bank=='twohand' then indicator:SetText('|cffffc078ABR: '..(A.equipmentName and A.equipmentName('twohand') or '2H')..'|r')
-  else indicator:SetText('|cff99ccffABR: '..(A.equipmentName and A.equipmentName('shield') or 'Shield')..'|r') end
+   indicator:SetText((n==1 and '|cff99ccff' or '|cffd9a6ff')..n..'|r')
+  elseif bank=='twohand' then indicator:SetText('|cffffc078'..(A.equipmentName and A.equipmentName('twohand') or '2H')..'|r')
+  else indicator:SetText('|cff99ccff'..(A.equipmentName and A.equipmentName('shield') or 'Shield')..'|r') end
  end)
- if A.rankMode() then say('rank pages on; Shift+wheel up/down steps through pages 1, 2 and 3. They fill themselves; /abr ranks for options.');C_Timer.After(1,function() A.fillRanks(true) end);C_Timer.After(6,function() A.fillRanks(true) end) -- again once spells and macros have surely loaded
+ if A.rankMode() then say('rank pages on; Shift+wheel up/down steps through pages 1, 2 and 3. Page 1 = highest ranks, page 2 = your rank, page 3 = Rank 1. They fill themselves; /abr ranks for options.');C_Timer.After(7,function() local d=type(ABRPagingDB)=='table' and type(ABRPagingDB.ranks)=='table' and ABRPagingDB.ranks or {};if not d.rebuilt119 then d.rebuilt119=true;d.sig=nil end;A.fillRanks(true) end) -- once: rebuild under the 119 rules
  else say('enabled; Shift+wheel up = 2H, down = shield. Alternate pages 2/13/14; existing slots retained.') end
 end
 function A.pagingCommand(msg)
@@ -193,7 +196,7 @@ local function rdb()
  return ABRPagingDB.ranks
 end
 function A.rankMode() return rdb().on==true end
-function A.rankFor(n) return rdb()[n] end
+function A.rankFor(n) if n==3 then return 1 end return rdb()[n] end
 local pending=false
 -- name -> spell IDs by rank, from the spellbook
 local function spellbookRanks()
@@ -284,13 +287,16 @@ local function fillNow(quiet)
     end end
    end
   end
-  local want=d[n] or n
+  local want=n==3 and 1 or (d[2] or 2) -- page 3 is always the lowest rank
   for row=1,3 do
    local pg=pages[row];d.owned[pg]=true
    for i=1,12 do
     local src,dst=(base[row]-1)*12+i,(pages[row]-1)*12+i
     local kind,id=GetActionInfo(src)
+    local dkind=GetActionInfo(dst)
     local placed=false
+    -- Macros are yours to add on pages 2 and 3: never copied from page 1, never overwritten.
+    if kind=='macro' or dkind=='macro' then kind='keep' end
     if kind=='spell' and A.public(id) and type(id)=='number' then
      -- Always fill the slot: the exact rank from the spellbook, else the spell by name with
      -- that rank, else the nearest known rank, else the spell from page 1.
@@ -303,7 +309,6 @@ local function fillNow(quiet)
      end
      local tries={}
      if exact then tries[#tries+1]=exact.id end
-     if name then tries[#tries+1]=name..'(Rank '..want..')' end
      if near then tries[#tries+1]=near.id end
      tries[#tries+1]=id
      for n,t in ipairs(tries) do
@@ -318,19 +323,69 @@ local function fillNow(quiet)
      end
      placed=true
     elseif kind=='item' and A.public(id) then pickItem(id);placed=true
-    elseif kind=='macro' then local m=macroOf(src,id); if m then PickupMacro(m) end;placed=true end
+    end
     if placed and not GetCursorInfo() then local f=(row==1 and 'main bar ' or (row==2 and 'bottom left bar ' or 'bottom right bar '))..'button '..i..' ('..tostring(kind)..')'; if not failed[f] then failed[f]=true; failed[#failed+1]=f end end
     if placed and GetCursorInfo() then PlaceAction(dst);ClearCursor()
-    elseif not slotEmpty(dst) then PickupAction(dst);ClearCursor() end
+     if kind=='spell' then
+      local _,got=GetActionInfo(dst)
+      local gotRank,floor
+      local list=book[spellName(id) or '']
+      for _,e in ipairs(list or {}) do
+       if e.id==got then gotRank=e.rank end
+       if e.rank and e.rank<=want and knows(e.id) and (not floor or e.rank>floor) then floor=e.rank end
+      end
+      if (gotRank and floor and gotRank<floor) or (not A.public(got)) then
+       ClearCursor();pcall(pickSpell,id);if GetCursorInfo() then PlaceAction(dst) end;ClearCursor()
+      end
+     end
+    elseif kind~='keep' and not slotEmpty(dst) then PickupAction(dst);ClearCursor() end
    end
   end
  end
  d.warned=nil
- if not quiet then
-  say(('pages filled: page 2 = Rank %d, page 3 = Rank %d.'):format(d[2] or 2,d[3] or 3))
+ if quiet then return true end
+ do
+  say(('pages filled: page 2 = Rank %d, page 3 = Rank 1.'):format(d[2] or 2))
   for name,rk in pairs(missing) do say(name..' only goes up to Rank '..rk..' for you so far; using that.') end
   for _,f in ipairs(failed) do say('could not copy '..f..' from page 1. Tell Claude.') end
  end
+ return true
+end
+-- Your own bars (page 1: main, bottom left, bottom right) get the highest rank you know of
+-- every ranked spell. Runs at login and with /abr ranks max. Out of combat only.
+function A.maxRanks(quiet)
+ if A.combat() then if not quiet then say('leave combat first') end;return end
+ if GetCursorInfo() then if not quiet then say('empty your cursor first') end;return end
+ local book=spellbookRanks()
+ local get=(C_CVar and C_CVar.GetCVar) or GetCVar;local set=(C_CVar and C_CVar.SetCVar) or SetCVar
+ local sfx=A.safe(get,'Sound_EnableSFX')
+ if sfx=='1' then pcall(set,'Sound_EnableSFX','0') end
+ local fixed=0
+ pcall(function()
+  for _,pg in ipairs({1,6,5}) do
+   for i=1,12 do
+    local slot=(pg-1)*12+i
+    local kind,id=GetActionInfo(slot)
+    if kind=='spell' and A.public(id) and type(id)=='number' then
+     local list=book[spellName(id) or '']
+     local best
+     if list then for k=#list,1,-1 do if list[k].rank and knows(list[k].id) then best=list[k];break end end end
+     if best and best.id~=id then
+      local cur
+      for _,e in ipairs(list) do if e.id==id then cur=e end end
+      if not (cur and cur.rank and cur.rank>=best.rank) then
+       ClearCursor();pcall(pickSpell,best.id)
+       if GetCursorInfo() then PlaceAction(slot);fixed=fixed+1 end
+       ClearCursor()
+      end
+     end
+    end
+   end
+  end
+ end)
+ ClearCursor()
+ if sfx=='1' then pcall(set,'Sound_EnableSFX','1') end
+ if fixed>0 or not quiet then say('page 1: '..fixed..' spells set to their highest rank.') end
 end
 -- Everything the pages are built from: page 1's 36 slots, the chosen ranks, the spells and
 -- macros you know. When it has not changed, the pages are left alone.
@@ -359,15 +414,21 @@ function A.fillRanks(quiet,force)
  pending=false
  if GetCursorInfo() then if not quiet then say('empty your cursor first') end;pending=true;return end
  local sig=signature()
- if not force and d.sig==sig then return end
+ if not force and d.sig==sig then return true end -- pages already good
  local get=(C_CVar and C_CVar.GetCVar) or GetCVar;local set=(C_CVar and C_CVar.SetCVar) or SetCVar
  local sfx=A.safe(get,'Sound_EnableSFX')
  if sfx=='1' then pcall(set,'Sound_EnableSFX','0') end
  local ok,err=pcall(fillNow,quiet)
+ local filled=ok and err==true
  ClearCursor()
  if sfx=='1' then pcall(set,'Sound_EnableSFX','1') end
- if not ok then say('could not fill the rank pages: '..tostring(err));return end
+ if not ok then
+  if proxy and not A.combat() then pcall(proxy.SetAttribute,proxy,'state-bank','shield') end
+  say('could not fill the rank pages, back on page 1: '..tostring(err));return
+ end
+ if not filled then return end -- a page was in use, so it was not filled
  d.sig=signature() -- the pages themselves are not part of it, so this matches until something real changes
+ return true
 end
 function A.ranksCommand(msg)
  local d=rdb()
@@ -379,13 +440,16 @@ function A.ranksCommand(msg)
   ReloadUI();return
  elseif a then
   a,b=tonumber(a),tonumber(b)
-  if a~=2 and a~=3 then say('only pages 2 and 3 can be set; page 1 is your own bars.');return end
+  if a~=2 then say('only page 2 can be set: page 1 is your highest ranks, page 3 is Rank 1.');return end
   d[a]=b;say('page '..a..' will use Rank '..b..'.');A.fillRanks(false,true)
   return
- elseif msg=='ranks fill' then A.fillRanks(false,true);return end
- say('rank pages '..(d.on and 'ON' or 'OFF')..'. Page 1 = your bars, page 2 = Rank '..(d[2] or 2)..', page 3 = Rank '..(d[3] or 3)..'.')
- say('/abr ranks on|off, /abr ranks 2 5 (page 2 uses Rank 5), /abr ranks fill (refill now).')
+ elseif msg=='ranks fill' then A.fillRanks(false,true);return
+ elseif msg=='ranks max' then A.maxRanks(false);return end
+ say('rank pages '..(d.on and 'ON' or 'OFF')..'. Page 1 = your bars at highest rank, page 2 = Rank '..(d[2] or 2)..', page 3 = Rank 1. Macros on pages 2 and 3 are yours to add.')
+ say('/abr ranks on|off, /abr ranks 2 5 (page 2 uses Rank 5), /abr ranks fill (refill now), /abr ranks max (page 1 to highest ranks).')
 end
+local mx=CreateFrame('Frame');mx:RegisterEvent('PLAYER_LOGIN')
+mx:SetScript('OnEvent',function() C_Timer.After(4,function() A.maxRanks(true) end) end)
 local rf=CreateFrame('Frame')
 rf:RegisterEvent('PLAYER_REGEN_ENABLED');rf:RegisterEvent('SPELLS_CHANGED');rf:RegisterEvent('ACTIONBAR_SLOT_CHANGED');rf:RegisterEvent('UPDATE_MACROS')
 local filling=false

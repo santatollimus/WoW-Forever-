@@ -1,4 +1,4 @@
-Boonheal 0.4.4 - druid healing cues. Type /bh to open the settings window.
+Boonheal 0.4.6 - druid healing cues. Type /bh to open the settings window.
 
 WHAT IT DOES
 Boonheal watches your friendly target, or you when you have no friendly target, and tells you
@@ -31,6 +31,10 @@ NOTES
   The backup heal-over-time check is adapted from PowerAuras (MIT, see PowerAuras-LICENSE.txt).
 
 CHANGES
+0.4.6: Pre-alerts can be hidden. In /bh: "Heads-up borders" (icon bar) and "Heads-up auras" (heal auras),
+both on by default. Also /bh headsup icons and /bh headsup auras.
+0.4.5: Works in and out of combat: the icon bar and heal auras stay on all the time (Always show is now
+on, also for existing settings). Untick Always show in /bh to go back to combat only.
 0.4.4: Red brackets get "Closer to center" (0% at the edges, 100% meeting in the middle) instead of
 left/right. Opacity goes up to 300%: 100% is the normal look, more makes the smoke brighter.
 0.4.3: Color for each aura and the red brackets: click the swatch in /bh to open the game's color

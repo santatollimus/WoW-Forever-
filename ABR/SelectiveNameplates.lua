@@ -489,6 +489,10 @@ function Scan()
                                 if plain and not SameAsTarget(unit,plate,targetPlate) and ShowLabel(plain,unit) then
                                     if outlined[plain] then RestoreName(plain) end
                                     nameSeen[plain]=true
+                                    -- Other addons (YUI) draw a second name on the plate; keep only this one.
+                                    local keep = {[plain]=true}
+                                    for _, l in pairs(labels) do keep[l.text] = true end
+                                    pcall(HideOtherTexts, plate, keep, seen, 0)
                                 end
                             end
                         end
