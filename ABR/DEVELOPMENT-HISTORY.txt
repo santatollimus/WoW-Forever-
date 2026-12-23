@@ -159,3 +159,12 @@ Also in alpha.100: the targeted party/player outline glows (soft gold fading out
 1.1.0-alpha.133: Party target gold outline stays on screen: for bars at the screen edge (your own bar top-left) the top and left lines were drawn off screen.
 1.1.0-alpha.134: Party target outline: corners are whole again (no chipped corner), and the targeted member's aura row steps down 6 px so the gold line does not cut into the icons.
 1.1.0-alpha.135: Party target outline now looks like SparklePanel's target: four crisp 2 px gold edges just inside the bars, flush with them, with no glow. The aura row no longer moves.
+1.1.0-alpha.136: Party nameplates get a crisp 2 px outline in their class colour (party and raid members only, never anyone else or you), so you can find your group in a crowd. On by default; /abr partyplates toggles it. Not inside dungeons: the game locks party plates there, and the game's own class colours take over.
+1.1.0-alpha.137: Page 2 is fully yours: ABR never fills, resets or changes any spell or rank on it. Only page 3 (Rank 1) is filled; page 1 still gets your highest ranks at login.
+1.1.0-alpha.138: A /reload during combat no longer switches paging off ("leave combat and reload; disabled"). Paging now waits and sets itself up when combat ends.
+1.1.0-alpha.139: Paging turns itself back on once (it was switched off by the old in-combat reload failure); no command needed. Includes 137 (page 2 untouched) and 138 (setup waits for combat to end).
+
+1.1.0-alpha.140: Murphy's Chat Log overhaul, built from the supplied alpha.139 including PartyPlates and paging repairs. Both TOCs now load ChatLayout.lua (previously omitted). Native dock, tabs, filters and chat remain; separate rectangular background, reserved black composer footer, compact controls menu, configurable panel size/position/opacity. Out-of-combat positioning only; disabled restores captured native layout, reload if original insets not readable. Legacy composer offsets replaced by footer-based layout. Live client validation required.
+
+1.1.0-alpha.141: Chat tabs no longer strobe: ABR stopped forcing them solid while Blizzard fades them. The chat "..." menu is gone from the screen; its Friends & Social, Chat Channels, Chat Menu and Chat Log settings are in the Toolbox under Chat. XP bar is half as tall and its rested blue is softer.
+1.1.0-alpha.142: The chat panel's edge line now runs behind the XP bar instead of over it.

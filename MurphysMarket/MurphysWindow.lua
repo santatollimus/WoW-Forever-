@@ -49,3 +49,25 @@ function MurphysWindowResize(frame,key,minimum,initial,changed,finished)
   changed(); if key=='bags' and finished then finished() end
  end)
 end
+
+-- Bank first-visit guard. The game needs each character's first bank visit to happen in
+-- Blizzard's own bank with no addon involved; otherwise the bank gets blocked ("only
+-- available to the Blizzard UI") until the addon is disabled. So for a character's first
+-- visit Murphy's Bank and Bags stay completely out of the way; from the next visit on
+-- they take over as usual. Characters that already have items in Murphy's bank cache count
+-- as visited.
+local function bankKey() return (GetRealmName() or "?").." / "..(UnitName("player") or "?") end
+function MurphysBankNeedsNative()
+    MurphysBagsDB=MurphysBagsDB or {}
+    MurphysBagsDB.bankVisited=MurphysBagsDB.bankVisited or {}
+    local k=bankKey()
+    if MurphysBagsDB.bankVisited[k] then return false end
+    local c=MurphysBagsDB.bankCache and MurphysBagsDB.bankCache[k]
+    if type(c)=="table" and type(c.items)=="table" and #c.items>0 then MurphysBagsDB.bankVisited[k]=true; return false end
+    return true
+end
+function MurphysBankMarkVisited()
+    MurphysBagsDB=MurphysBagsDB or {}
+    MurphysBagsDB.bankVisited=MurphysBagsDB.bankVisited or {}
+    MurphysBagsDB.bankVisited[bankKey()]=true
+end

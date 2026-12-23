@@ -1,4 +1,4 @@
--- Murphy's Bank 0.0.12: matching inventory views and explicit native lifecycle.
+-- Murphy's Bank 0.0.14: matching inventory views and explicit native lifecycle.
 local function safe(v) if (issecretvalue and issecretvalue(v)) or (canaccessvalue and not canaccessvalue(v)) then return nil end return v end
 local function db() MurphysBagsDB=MurphysBagsDB or {}; MurphysBagsDB.bankCache=MurphysBagsDB.bankCache or {}; return MurphysBagsDB.bankCache end
 local function key() return GetRealmName()..' / '..UnitName('player') end
@@ -184,8 +184,12 @@ search:SetScript('OnTextChanged',function() offset=0; refresh() end); scroll:Set
 local function placeWindows() local pos=db().windowPosition; f:ClearAllPoints(); if pos and type(pos.x)=='number' and type(pos.y)=='number' then f:SetPoint('CENTER',UIParent,'CENTER',pos.x,pos.y) else f:SetPoint('LEFT',UIParent,'LEFT',12,0) end end
 local e=CreateFrame('Frame'); for _,v in ipairs({'BANKFRAME_OPENED','BANKFRAME_CLOSED','PLAYERBANKSLOTS_CHANGED','BAG_UPDATE_DELAYED','GET_ITEM_INFO_RECEIVED','PLAYER_REGEN_ENABLED'}) do pcall(e.RegisterEvent,e,v) end
 e:SetScript('OnEvent',function(_,event)
- if event=='BANKFRAME_OPENED' then generation=generation+1; local token=generation; live=true; nativeMode=false; closing=false; placeWindows(); f:Show(); refresh(); suppressNative(); if C_Timer and C_Timer.After then C_Timer.After(0,function() if live and generation==token then suppressNative() end end); C_Timer.After(.3,function() if live and generation==token then refresh(); suppressNative() end end) end
- elseif event=='BANKFRAME_CLOSED' then generation=generation+1; live=false; nativeMode=false; closing=false; restoreNative(); f:Hide()
+ if event=='BANKFRAME_OPENED' and MurphysBankNeedsNative and MurphysBankNeedsNative() then
+  -- Bank not set up yet: leave Blizzard's bank completely alone so Purchase works.
+  generation=generation+1; live=true; nativeMode=true; closing=false; f:Hide(); f.firstVisit=true
+  print("Murphy's Bank: first visit on this character uses the normal bank. Murphy's Bank takes over from your next visit.")
+ elseif event=='BANKFRAME_OPENED' then generation=generation+1; local token=generation; live=true; nativeMode=false; closing=false; placeWindows(); f:Show(); refresh(); suppressNative(); if C_Timer and C_Timer.After then C_Timer.After(0,function() if live and generation==token then suppressNative() end end); C_Timer.After(.3,function() if live and generation==token then refresh(); suppressNative() end end) end
+ elseif event=='BANKFRAME_CLOSED' then if f.firstVisit then f.firstVisit=nil; if MurphysBankMarkVisited then MurphysBankMarkVisited() end end; generation=generation+1; live=false; nativeMode=false; closing=false; restoreNative(); f:Hide()
  elseif event=='PLAYER_REGEN_ENABLED' then MurphysBankApplyTheme()
  elseif event=='GET_ITEM_INFO_RECEIVED' and C_Timer and C_Timer.After then
   -- Item data arrives one item at a time; redraw once for the whole batch.

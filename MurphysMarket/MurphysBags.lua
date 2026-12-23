@@ -628,15 +628,52 @@ function MurphysBankSplitTransfer(r,n,withdraw)
     if safe(kind)=="item" and safe(id)==r.id and bankVisible() and C_Container.GetContainerItemInfo(bag,slot)==nil then C_Container.PickupContainerItem(bag,slot) end
     if safe(GetCursorInfo())=="item" then print("Murphy: split item remains on cursor; place it manually.") end
 end
+-- Trade splits: like mail, stage the part in an empty bag slot first, let it settle, then
+-- offer that new stack. (Trading straight from a split cursor never worked: old bug.)
+local function tradeSplit(candidate,n)
+    if not tradeVisible() or InCombatLockdown() or anySpellPending() then return end
+    if n>=candidate.qty then tradeClick(candidate); return end
+    if not C_Container.SplitContainerItem or not C_Container.GetContainerItemID or not GetCursorInfo then return end
+    if not accessible(GetCursorInfo()) or GetCursorInfo()~=nil then return end
+    local destBag,destSlot
+    for bag=0,NUM_BAG_SLOTS or 4 do
+        local slots=safe(C_Container.GetContainerNumSlots(bag)) or 0
+        for i=1,slots do
+            local info=C_Container.GetContainerItemInfo(bag,i)
+            local id=C_Container.GetContainerItemID(bag,i)
+            if accessible(info) and info==nil and accessible(id) and id==nil then destBag,destSlot=bag,i; break end
+        end
+        if destBag then break end
+    end
+    if not destBag then print("Murphy: an empty bag slot is required to trade part of a stack."); return end
+    C_Container.SplitContainerItem(candidate.bag,candidate.slot,n)
+    local kind,id=GetCursorInfo()
+    if safe(kind)~="item" or safe(id)~=candidate.id then print("Murphy: split cursor unavailable; nothing traded."); return end
+    C_Container.PickupContainerItem(destBag,destSlot)
+    if not accessible(GetCursorInfo()) or GetCursorInfo()~=nil then print("Murphy: split remains on cursor; place it manually."); return end
+    local tries=0
+    local function offer()
+        tries=tries+1
+        if not tradeVisible() or InCombatLockdown() then return end
+        local info=C_Container.GetContainerItemInfo(destBag,destSlot)
+        local ok=accessible(info) and type(info)=="table" and safe(info.itemID)==candidate.id and safe(info.stackCount)==n and safe(info.isLocked)==false and safe(info.hyperlink)
+        local guid=ok and ItemLocation and C_Item.GetItemGUID and safe(C_Item.GetItemGUID(ItemLocation:CreateFromBagAndSlot(destBag,destSlot)))
+        if ok and type(guid)=="string" and guid~="" then
+            tradeClick({bag=destBag,slot=destSlot,id=candidate.id,qty=n,link=info.hyperlink,guid=guid,name=candidate.name})
+        elseif tries<20 and C_Timer and C_Timer.After then C_Timer.After(.15,offer)
+        else print("Murphy: split is ready in your bags; drag it to the trade window.") end
+    end
+    if C_Timer and C_Timer.After then C_Timer.After(.15,offer) else offer() end
+end
 local function quantityClick(r)
-    if destroyMode or InCombatLockdown() or anySpellPending() or not r or r.empty or not (mailVisible() or bankVisible()) then return end
+    if destroyMode or InCombatLockdown() or anySpellPending() or not r or r.empty or not (mailVisible() or bankVisible() or tradeVisible()) then return end
     local candidate
     for _,m in ipairs(r.members or {r}) do if targetStack(m) then candidate=m; break end end
     if not candidate then return end
     local isMail=mailVisible()
     MurphysQuantityPrompt(candidate.qty,candidate.name or r.name,function(n)
         if not targetStack(candidate) then print("Murphy: stack changed; retry."); return end
-        if isMail then frame:MailItemClick(candidate,n) else MurphysBankSplitTransfer(candidate,n,false) end
+        if tradeVisible() then tradeSplit(candidate,n) elseif isMail then frame:MailItemClick(candidate,n) else MurphysBankSplitTransfer(candidate,n,false) end
     end)
 end
 local function rightClickAllowed(r)
@@ -1377,6 +1414,7 @@ local function storageSession(openEvent,closeEvent,getOwner)
         local token=serial
         local function open()
             if token~=serial or not active or native or InCombatLockdown() or not visible() then return end
+            if openEvent=="BANKFRAME_OPENED" and MurphysBankNeedsNative and MurphysBankNeedsNative() then return end -- bank not set up yet: hands off
             if type(CloseAllBags)~="function" then return end
             CloseAllBags(getOwner())
             if overlay:openAuto() then auto=true end

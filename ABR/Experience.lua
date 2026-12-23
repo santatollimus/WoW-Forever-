@@ -3,8 +3,9 @@ local A = ABR
 local bar = CreateFrame('StatusBar', 'ABRExperienceBar', UIParent)
 bar:SetPoint('BOTTOMLEFT', UIParent, 'BOTTOMLEFT', 0, 0)
 bar:SetPoint('BOTTOMRIGHT', UIParent, 'BOTTOMRIGHT', 0, 0)
-bar:SetHeight(7.5)
+bar:SetHeight(3.75)
 bar:SetFrameStrata('BACKGROUND')
+bar:SetFrameLevel(20) -- above the chat backdrop, so its edge line runs behind the bar
 bar:SetStatusBarTexture('Interface\\AddOns\\ABR\\Bar.tga')
 bar:SetMinMaxValues(0, 1)
 bar:SetValue(0)
@@ -85,7 +86,7 @@ local function height()
  local hp = elements and elements.e1
  local h = hp and hp.h or 15
  if type(h) ~= 'number' or h <= 0 then h = 15 end
- bar:SetHeight(math.max(1, h * A.scaleY() * 0.5))
+ bar:SetHeight(math.max(1, h * A.scaleY() * 0.25)) -- half the old height
 end
 local function tooltip()
  if not current or not maximum then return end
@@ -104,7 +105,7 @@ local function update()
   return
  end
  local rested = number(GetXPExhaustion) or 0
- if rested > 0 then bar:SetStatusBarColor(.10, .22, .44)
+ if rested > 0 then bar:SetStatusBarColor(.06, .13, .27) -- softer blue
  else bar:SetStatusBarColor(.29, .13, .40) end
  bar:SetMinMaxValues(0, maximum)
  bar:SetValue(math.max(0, math.min(current, maximum)))

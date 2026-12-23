@@ -1,7 +1,7 @@
 # ABR | Core UI
 
 A configurable UI for WoW Forever (interface 16001): unit frames, party frames and active action
-bars, plus a set of small quality-of-life tools. Version 1.1.0-alpha.135 (alpha: expect rough edges).
+bars, plus a set of small quality-of-life tools. Version 1.1.0-alpha.142 (alpha: expect rough edges).
 
 ## Install
 Copy the `ABR` folder into `Interface/AddOns`, start the game, and type `/abr edit` to arrange your
@@ -18,12 +18,13 @@ frames. Click the small toolbox button on screen (or type `/abr help`) for every
 - **Murphy's Campsite** (`/abr camp`): a campfire utility belt with Scrolls and Elixirs roll-outs,
   potions, Munchies (food) and Sippies (drink) that pick the best item in your bags.
 - **Flight master map** opens full size with clickable flight points.
+- **Murphy's Chat Log** (`/abr chat`): native folder tabs, flush panel, reserved composer strip, compact native controls menu.
 - **Toolbox**: buttons for every command and a slider for the size of combat numbers.
 
 ## Commands
 `/abr edit | text | lock | action | action settings | equip | paging | paging on/off | ranks |
 actiontest on/off | native | wownatives | collapse | markerprobe | auraprobe | dispelprobe |
-aurapreview | minimap | flightmap | camp | nameplates | nameplates bar [on/off] |
+aurapreview | minimap | chat | flightmap | camp | nameplates | nameplates bar [on/off] |
 nameplates probe | reset | help`
 
 ## Notes

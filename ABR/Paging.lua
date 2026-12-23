@@ -174,8 +174,17 @@ function A.pagingCommand(msg)
 end
 local ev=CreateFrame('Frame');ev:RegisterEvent('PLAYER_LOGIN')
 ev:SetScript('OnEvent',function()
+ -- Once: turn paging back on after the old "reloaded in combat" failure switched it off.
+ if type(ABRPagingDB)=='table' and ABRPagingDB.enabled==false and not ABRPagingDB.back139 then ABRPagingDB.enabled=true end
+ if type(ABRPagingDB)=='table' then ABRPagingDB.back139=true end
  if not (type(ABRPagingDB)=='table' and ABRPagingDB.enabled) then return end
  C_Timer.After(0,function()
+  -- Reloaded mid-fight: wait for combat to end and set up then, instead of switching off.
+  if A.combat() then
+   local w=CreateFrame('Frame');w:RegisterEvent('PLAYER_REGEN_ENABLED')
+   w:SetScript('OnEvent',function(self) self:UnregisterAllEvents();local ok,err=pcall(setup);if ok then say('paging ready (set up after combat).') else say('paging setup failed: '..tostring(err)) end end)
+   say('paging will turn on when combat ends.');return
+  end
   local ok,err=pcall(setup)
   if not ok then
    if proxy then pcall(ClearOverrideBindings,proxy);pcall(UnregisterStateDriver,proxy,'context') end
@@ -277,7 +286,8 @@ local function fillNow(quiet)
  local book=spellbookRanks()
  d.owned=type(d.owned)=='table' and d.owned or {}
  local swapped,missing,failed=0,{},{}
- for n,pages in pairs({[2]=alternate,[3]=third}) do
+ -- Page 2 is yours: ABR never fills or changes it. Only page 3 (Rank 1) is filled.
+ for n,pages in pairs({[3]=third}) do
   -- Never write over a page someone else filled.
   for _,pg in ipairs(pages) do
    if not d.owned[pg] then
@@ -345,7 +355,7 @@ local function fillNow(quiet)
  d.warned=nil
  if quiet then return true end
  do
-  say(('pages filled: page 2 = Rank %d, page 3 = Rank 1.'):format(d[2] or 2))
+  say(('page 3 filled with Rank 1. Page 2 is yours and was not touched.'))
   for name,rk in pairs(missing) do say(name..' only goes up to Rank '..rk..' for you so far; using that.') end
   for _,f in ipairs(failed) do say('could not copy '..f..' from page 1. Tell Claude.') end
  end

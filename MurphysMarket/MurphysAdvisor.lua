@@ -113,7 +113,7 @@ local function makeAdvisorRow(i)
   if v.gatherCategory then
    if MurphysMapFocusGathering then opened=MurphysMapFocusGathering(v.mapID,v.creature,v.gatherCategory,v.id) end
   elseif MurphysMapFocusCreature then opened=MurphysMapFocusCreature(v.mapID,v.creature) end
-  if opened then requestClose() end
+  -- The advisor stays open while the map shows the result.
  end)
  link:SetScript('OnEnter',function(self)
   if not self.result then return end
@@ -174,7 +174,7 @@ local function dungeonCell(r,c)
   link:SetScript('OnClick',function(self)
    local v=self.result; if not v then return end
    if self.key=='zone' or (self.key=='name' and v.class) then
-    if MurphysMapFocusDungeon and MurphysMapFocusDungeon(v.zone,v.name) then requestClose() end
+    if MurphysMapFocusDungeon then MurphysMapFocusDungeon(v.zone,v.name) end -- advisor stays open
    elseif (self.key=='source' or (self.key=='name' and not v.class)) and v.id and dUI.inspectItem then dUI.inspectItem(v) end
   end)
  end
@@ -634,7 +634,19 @@ local closing=false
 local escapeProxy=CreateFrame('Frame','MurphysAdvisorEscapeProxy',UIParent)
 escapeProxy:Hide()
 if UISpecialFrames then table.insert(UISpecialFrames,escapeProxy:GetName()) end
-escapeProxy:SetScript('OnHide',function() if f:IsShown() and not closing then requestClose() end end)
+-- Opening the world map closes "special" windows too; that is not the player pressing
+-- Escape, so the advisor stays (its Escape proxy comes back).
+if WorldMapFrame and WorldMapFrame.HookScript then WorldMapFrame:HookScript('OnHide',function() f.mapClosedAt=GetTime and GetTime() end) end
+escapeProxy:SetScript('OnHide',function()
+ if not f:IsShown() or closing then return end
+ local function decide()
+  if not f:IsShown() or closing then return end
+  -- The same Escape that closes the map must not close the advisor too; the next one does.
+  local mapJustClosed=f.mapClosedAt and GetTime and (GetTime()-f.mapClosedAt)<.3
+  if (WorldMapFrame and WorldMapFrame:IsShown()) or mapJustClosed then escapeProxy:Show() else requestClose() end
+ end
+ if C_Timer and C_Timer.After then C_Timer.After(0,decide) else decide() end
+end)
 f:HookScript('OnShow',function()
  closing=false; close:Enable(); applyProfile(); title:SetText(active.heading..' | Signal connected'); escapeProxy:Show()
  if MurphysBagsSetAdvisorVisible then MurphysBagsSetAdvisorVisible(true) end

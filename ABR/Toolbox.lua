@@ -22,6 +22,12 @@ local groups={
   {'Native layout','native'},{'Nameplates','nameplates'},
   {'Combat details',function() if A.combatDetails then A.combatDetails() end end},
  }},
+ {'Chat',{
+  {'Friends & Social',function() local r=A.chatMenuRows;if r and r[1] then r[1][2]() end end},
+  {'Chat Channels',function() local r=A.chatMenuRows;if r and r[2] then r[2][2]() end end},
+  {'Chat Menu',function() local r=A.chatMenuRows;if r and r[3] then r[3][2]() end end},
+  {"Murphy's Chat Log",'chat'},
+ }},
  {'Combat numbers',slider=true},
  {'Diagnostics',{
   {'Cast probe','castprobe'},{'Aura probe','auraprobe'},
