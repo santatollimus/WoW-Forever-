@@ -296,7 +296,27 @@ local function makeSide(kind)
  f.spark:SetPoint('CENTER',f.bar:GetStatusBarTexture(),'TOP',0,0);f.spark:SetAlpha(0)
  -- The cast-bar fuse is drawn for a horizontal bar; rotate it 90 degrees so it lies across a vertical bar.
  f.spark:SetTexCoord(0,1,1,1,0,0,1,0)
- f.kind=kind;side[kind]=f;return f
+ -- Edit mode: drag to move it (an offset from its spot beside the action bars),
+ -- right-click to hide or show it. Hidden bars stay faint in edit mode so you can find them.
+ f.label=f:CreateFontString(nil,'OVERLAY','GameFontNormalSmall');f.label:SetPoint('BOTTOM',f,'TOP',0,4);f.label:Hide()
+ f:SetScript('OnMouseDown',function(self,button)
+  if A.combat() or not A.edit then return end
+  local o=A.sideOffset(kind)
+  if button=='RightButton' then o.hide=not o.hide;A.applyActions();A.say((kind=='hp' and 'Health' or 'Resource')..' bar beside the action bars: '..(o.hide and 'hidden' or 'shown'));return end
+  local cx,cy=GetCursorPosition();local sx,sy=o.x,o.y
+  self:SetScript('OnUpdate',function()
+   if A.combat() or not A.edit or not IsMouseButtonDown('LeftButton') then self:SetScript('OnUpdate',nil);if A.hideGuides then A.hideGuides() end;return end
+   local nx,ny=GetCursorPosition();local sc=UIParent:GetEffectiveScale()
+   o.x=math.floor(sx+(nx-cx)/sc+.5);o.y=math.floor(sy+(ny-cy)/sc+.5);A.applyActions();if A.alignGuides then A.alignGuides(self) end
+  end)
+ end)
+ f.kind=kind;side[kind]=f;A.sideFrames=side;return f
+end
+function A.sideOffset(kind)
+ local d=ABRDB.action;d.side=type(d.side)=='table' and d.side or {}
+ local o=d.side[kind];if type(o)~='table' then o={x=0,y=0,hide=false};d.side[kind]=o end
+ o.x=tonumber(o.x) or 0;o.y=tonumber(o.y) or 0;o.hide=o.hide==true
+ return o
 end
 local function setSmooth(bar,value)
  local interp=Enum and Enum.StatusBarInterpolation and Enum.StatusBarInterpolation.ExponentialEaseOut
@@ -356,9 +376,13 @@ local function placeSide(sx,sy,k)
  local width=math.max(6,clamp(d.bars[1].size,8,100)*.35*k)
  for kind,f in pairs(side) do
   local x=kind=='hp' and (left-gap-width) or (right+gap)
-  f:ClearAllPoints();f:SetPoint('TOPLEFT',UIParent,'TOPLEFT',x,-top);f:SetSize(width,bottom-top)
+  local o=A.sideOffset(kind)
+  f:ClearAllPoints();f:SetPoint('TOPLEFT',UIParent,'TOPLEFT',x+o.x,-top+o.y);f:SetSize(width,bottom-top)
   f.spark:SetSize(width*1.5,math.max(8,width*1.7))
-  f:Show()
+  f:EnableMouse(A.edit and true or false)
+  f.label:SetText(kind=='hp' and 'HP' or 'Power');f.label:SetShown(A.edit and true or false)
+  f:SetAlpha((A.edit and o.hide) and .3 or 1)
+  f:SetShown(A.edit or not o.hide)
  end
 end
 function A.applyActions()
@@ -376,7 +400,7 @@ function A.applyActions()
 end
 local panel,selected= nil,1
 local function makePanel()
- local p=CreateFrame('Frame','ABRActionSettings',UIParent,'BackdropTemplate');panel=p;p:SetSize(420,970);p:SetPoint('CENTER',UIParent,'CENTER',330,0);p:SetFrameStrata('DIALOG');p:EnableMouse(true);p:SetMovable(true);p:RegisterForDrag('LeftButton');p:SetScript('OnDragStart',p.StartMoving);p:SetScript('OnDragStop',p.StopMovingOrSizing);p:SetBackdrop({bgFile='Interface\\Buttons\\WHITE8X8',edgeFile='Interface\\Buttons\\WHITE8X8',edgeSize=1});p:SetBackdropColor(.10,.11,.14,.98);p:SetBackdropBorderColor(.35,.36,.42,1)
+ local p=CreateFrame('Frame','ABRActionSettings',UIParent,'BackdropTemplate');panel=p;p:SetSize(420,1062);p:SetPoint('CENTER',UIParent,'CENTER',330,0);p:SetFrameStrata('DIALOG');p:EnableMouse(true);p:SetMovable(true);p:RegisterForDrag('LeftButton');p:SetScript('OnDragStart',p.StartMoving);p:SetScript('OnDragStop',p.StopMovingOrSizing);p:SetBackdrop({bgFile='Interface\\Buttons\\WHITE8X8',edgeFile='Interface\\Buttons\\WHITE8X8',edgeSize=1});p:SetBackdropColor(.10,.11,.14,.98);p:SetBackdropBorderColor(.35,.36,.42,1)
  local function label(t,x,y) local l=p:CreateFontString(nil,'OVERLAY','GameFontNormal');l:SetPoint('TOPLEFT',x,-y);l:SetText(t);return l end
  local function button(t,x,y,w,fn) local b=CreateFrame('Button',nil,p,'UIPanelButtonTemplate');b:SetSize(w,24);b:SetPoint('TOPLEFT',x,-y);b:SetText(t);b:SetScript('OnClick',fn);return b end
  -- Fields save on Enter, on clicking away, and when the panel closes; Escape cancels.
@@ -426,6 +450,18 @@ local function makePanel()
  check('Edit / drag outlines','editOutlines',15,870)
  label('Border thickness (px)',15,909);inputs.borderThickness=field(270,904,125,function(v) d.borderThickness=clamp(v,0,10);redraw() end)
  label('Ctrl-drag to move; right-click in edit to classify.',15,945)
+ -- Health and power bars beside the action bars (also: drag them in /abr edit, right-click hides).
+ label('Side bars beside the action bars',15,975)
+ local sideChecks={}
+ local function sideCheck(t,kind,x,y)
+  local b=CreateFrame('CheckButton',nil,p,'UICheckButtonTemplate');b:SetSize(24,24);b:SetPoint('TOPLEFT',x,-y);label(t,x+27,y+5)
+  b:SetScript('OnClick',function(self) if A.combat() then self:SetChecked(not A.sideOffset(kind).hide);return end;A.sideOffset(kind).hide=not self:GetChecked();A.applyActions() end)
+  sideChecks[kind]=b
+ end
+ sideCheck('Show health bar','hp',15,995);sideCheck('Show power bar','mp',210,995)
+ button('Reset side bar positions',15,1003+22,390,function() if A.combat() then return end;for _,k in ipairs({'hp','mp'}) do local o=A.sideOffset(k);o.x,o.y=0,0 end;A.applyActions() end)
+ p:HookScript('OnShow',function() for k,b in pairs(sideChecks) do b:SetChecked(not A.sideOffset(k).hide) end end)
+ for k,b in pairs(sideChecks) do b:SetChecked(not A.sideOffset(k).hide) end
  redraw=function() for _,c in ipairs(checks) do c.b:SetChecked((c.bar and d.bars[selected] or d)[c.key]) end;for k,b in pairs(inputs) do b:SetText(tostring(d[k])) end;for k,b in pairs(barFields) do b:SetText(tostring(d.bars[selected][k])) end;sel:SetText(d.bars[selected].name..' (click to cycle)');style:SetText('Style: '..d.animationStyle);slotInput:SetText(tostring(overrideSlot));local kind,id=classify(overrideSlot);local m=mode(d,overrideSlot,kind,id);overrideButton:SetText('Slot '..overrideSlot..': '..m..' (click to cycle)') end
  A.selectActionOverride=function(s) overrideSlot=s;redraw() end
  p:SetScript('OnShow',redraw);p:Hide()

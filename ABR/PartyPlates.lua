@@ -37,9 +37,10 @@ local function member(unit)
   if A.public(cls) and type(cls)=='string' then return cls end
  end
 end
+local function grouped() local g=A.safe(IsInGroup);return A.public(g) and g==true end
 local function scan()
  local used={}
- if on() and C_NamePlate then
+ if on() and C_NamePlate and grouped() then
   local plates=A.safe(C_NamePlate.GetNamePlates)
   for _,plate in ipairs(type(plates)=='table' and plates or {}) do
    if A.public(plate) and plate and A.safe(plate.IsForbidden,plate)~=true then
@@ -60,8 +61,9 @@ local function scan()
 end
 local f=CreateFrame('Frame')
 for _,ev in ipairs({'NAME_PLATE_UNIT_ADDED','NAME_PLATE_UNIT_REMOVED','GROUP_ROSTER_UPDATE','PLAYER_ENTERING_WORLD'}) do f:RegisterEvent(ev) end
-f:SetScript('OnEvent',function() pcall(scan) end)
+-- A big pull adds dozens of plates at once: events only ask for one scan on the next frame.
 local wait=0
+f:SetScript('OnEvent',function() wait=0 end)
 f:SetScript('OnUpdate',function(_,dt) wait=wait-dt;if wait>0 then return end;wait=0.2;pcall(scan) end)
 function A.partyPlatesCommand()
  ABRDB.partyPlates=not on();pcall(scan)

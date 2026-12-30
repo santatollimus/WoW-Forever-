@@ -4,7 +4,7 @@
 local A=ABR
 local prefixes={'ActionButton','MultiBarBottomLeftButton','MultiBarBottomRightButton'}
 local alternate={2,13,14}
-local third={3,4,15} -- rank mode's page 3
+local third={3,4,15} -- three-page mode's page 3
 local proxy,click,indicator,active,equipClick
 local function say(s) A.say('Paging: '..s) end
 local function pageOf(b,i)
@@ -53,15 +53,23 @@ local apply=[=[
   end
  end
 ]=]
+-- Your two page keys. Default Shift + mouse wheel up / down; /abr pagekeys sets your own.
+local function pageKey(which)
+ local d=type(ABRPagingDB)=='table' and ABRPagingDB or {}
+ local k=which=='up' and d.upKey or d.downKey
+ if type(k)=='string' and k~='' then return k end
+ return which=='up' and 'SHIFT-MOUSEWHEELUP' or 'SHIFT-MOUSEWHEELDOWN'
+end
+local function nice(k) return (k:gsub('MOUSEWHEELUP','wheel up'):gsub('MOUSEWHEELDOWN','wheel down'):gsub('BUTTON(%d)','mouse %1'):gsub('%-','+')) end
 -- Preserve the proven paging-only binding for unconfigured banks.
 function A.refreshEquipmentBindings()
  if not active or A.combat() or not equipClick then return end
  if A.rankMode and A.rankMode() then
-  SetOverrideBindingClick(proxy,true,'SHIFT-MOUSEWHEELUP','ABRPagingSwitch','LeftButton')
-  SetOverrideBindingClick(proxy,true,'SHIFT-MOUSEWHEELDOWN','ABRPagingSwitch','RightButton')
+  SetOverrideBindingClick(proxy,true,pageKey('up'),'ABRPagingSwitch','LeftButton')
+  SetOverrideBindingClick(proxy,true,pageKey('down'),'ABRPagingSwitch','RightButton')
   return
  end
- for _,v in ipairs({{'twohand','SHIFT-MOUSEWHEELUP','LeftButton',1},{'shield','SHIFT-MOUSEWHEELDOWN','RightButton',2}}) do
+ for _,v in ipairs({{'twohand',pageKey('up'),'LeftButton',1},{'shield',pageKey('down'),'RightButton',2}}) do
   local macro=A.equipmentMacro and A.equipmentMacro(v[1])
   equipClick:SetAttribute('type'..v[4],macro and 'macro' or nil)
   equipClick:SetAttribute('macrotext'..v[4],macro)
@@ -78,6 +86,13 @@ local function setup()
  local base=currentPages()
  if not base then error('could not verify all 36 native action slots') end
  if base[1]>=16 or base[1]==12 then error('leave vehicle/override bar and reload') end
+ -- The main bar was left on another native page (2, 3, 4...). Put it back on page 1 and carry on
+ -- instead of switching paging off.
+ local function overlaps(v) for j=1,3 do if v==alternate[j] or (A.rankMode() and v==third[j]) then return true end end end
+ if overlaps(base[1]) then
+  if type(ChangeActionBarPage)=='function' then pcall(ChangeActionBarPage,1) end
+  base[1]=1
+ end
  for r=1,3 do for j=1,3 do if base[r]==alternate[j] or (A.rankMode() and base[r]==third[j]) then error('alternate page overlaps current layout; select normal primary page first') end end end
  if base[2]~=6 or base[3]~=5 then error('bottom native bars are already remapped') end
  proxy=CreateFrame('Frame','ABRPagingState',UIParent,'SecureHandlerStateTemplate')
@@ -105,7 +120,7 @@ local function setup()
  click:SetAttribute('_onclick',[=[
   local controller=self:GetFrameRef('controller')
   if controller:GetAttribute('rankmode') then
-   -- Rank pages: wheel up steps 1 > 2 > 3, wheel down steps back. A wheel notch clicks
+   -- Three pages: wheel up steps 1 > 2 > 3, wheel down steps back. A wheel notch clicks
    -- down and up; only the down half steps.
    if down==false then return end
    local bank=controller:GetAttribute('state-bank')
@@ -117,8 +132,8 @@ local function setup()
   elseif button=='LeftButton' then controller:SetAttribute('state-bank','twohand')
   elseif button=='RightButton' then controller:SetAttribute('state-bank','shield') end
  ]=])
- SetOverrideBindingClick(proxy,true,'SHIFT-MOUSEWHEELUP','ABRPagingSwitch','LeftButton')
- SetOverrideBindingClick(proxy,true,'SHIFT-MOUSEWHEELDOWN','ABRPagingSwitch','RightButton')
+ SetOverrideBindingClick(proxy,true,pageKey('up'),'ABRPagingSwitch','LeftButton')
+ SetOverrideBindingClick(proxy,true,pageKey('down'),'ABRPagingSwitch','RightButton')
  active=true
  -- Separate secure action button, so the original paging-only path remains intact.
  local ok,err=pcall(function()
@@ -134,8 +149,8 @@ local function setup()
  end)
  if not ok then
   equipClick=nil
-  SetOverrideBindingClick(proxy,true,'SHIFT-MOUSEWHEELUP','ABRPagingSwitch','LeftButton')
-  SetOverrideBindingClick(proxy,true,'SHIFT-MOUSEWHEELDOWN','ABRPagingSwitch','RightButton')
+  SetOverrideBindingClick(proxy,true,pageKey('up'),'ABRPagingSwitch','LeftButton')
+  SetOverrideBindingClick(proxy,true,pageKey('down'),'ABRPagingSwitch','RightButton')
   say('equipment binding unavailable: '..tostring(err)..'; paging remains enabled')
  end
  -- Independent, non-interactive visual status. Never modifies protected buttons.
@@ -152,12 +167,11 @@ local function setup()
   if context:sub(1,1)=='s' then indicator:SetText('S')
   elseif A.rankMode() then
    local n=bank=='twohand' and 2 or bank=='rankb' and 3 or 1
-   local rk=A.rankFor(n)
    indicator:SetText((n==1 and '|cff99ccff' or '|cffd9a6ff')..n..'|r')
   elseif bank=='twohand' then indicator:SetText('|cffffc078'..(A.equipmentName and A.equipmentName('twohand') or '2H')..'|r')
   else indicator:SetText('|cff99ccff'..(A.equipmentName and A.equipmentName('shield') or 'Shield')..'|r') end
  end)
- if A.rankMode() then say('rank pages on; Shift+wheel up/down steps through pages 1, 2 and 3. Page 1 = highest ranks, page 2 = your rank, page 3 = Rank 1. They fill themselves; /abr ranks for options.');C_Timer.After(7,function() local d=type(ABRPagingDB)=='table' and type(ABRPagingDB.ranks)=='table' and ABRPagingDB.ranks or {};if not d.rebuilt119 then d.rebuilt119=true;d.sig=nil end;A.fillRanks(true) end) -- once: rebuild under the 119 rules
+ if A.rankMode() then say('three pages on; '..nice(pageKey('up'))..' / '..nice(pageKey('down'))..' step through pages 1, 2 and 3. All three are yours: ABR never fills or changes them.')
  else say('enabled; Shift+wheel up = 2H, down = shield. Alternate pages 2/13/14; existing slots retained.') end
 end
 function A.pagingCommand(msg)
@@ -194,19 +208,15 @@ ev:SetScript('OnEvent',function()
  end)
 end)
 
----------------------------------------------------------------- rank pages
--- Per character. Page 1 is your own bars; ABR copies it onto pages 2 and 3 with
--- every ranked spell swapped to the rank you chose for that page. Items, macros
--- and unranked spells are copied as they are. Only empty or ABR-filled pages are
--- written, and only out of combat. Flipping pages works in combat.
+---------------------------------------------------------------- three pages
+-- Per character (/abr ranks on). Pages 1, 2 and 3 all belong to the player: nothing here
+-- writes to an action slot by itself. Only /abr ranks max does, when it is typed.
 local function rdb()
  ABRPagingDB=type(ABRPagingDB)=='table' and ABRPagingDB or {}
  ABRPagingDB.ranks=type(ABRPagingDB.ranks)=='table' and ABRPagingDB.ranks or {}
  return ABRPagingDB.ranks
 end
 function A.rankMode() return rdb().on==true end
-function A.rankFor(n) if n==3 then return 1 end return rdb()[n] end
-local pending=false
 -- name -> spell IDs by rank, from the spellbook
 local function spellbookRanks()
  local byName={}
@@ -247,125 +257,15 @@ local function spellbookRanks()
 end
 local function spellName(id) local n=C_Spell and C_Spell.GetSpellName and A.safe(C_Spell.GetSpellName,id) or (GetSpellInfo and A.safe(GetSpellInfo,id));return A.public(n) and n or nil end
 local function pickSpell(id) if C_Spell and C_Spell.PickupSpell then C_Spell.PickupSpell(id) else PickupSpell(id) end end
-local function pickItem(id) if C_Item and C_Item.PickupItem then C_Item.PickupItem(id) else PickupItem(id) end end
 local function knows(sid)
  if not A.public(sid) or type(sid)~='number' then return nil end
  return A.safe(IsPlayerSpell,sid)==true or A.safe(IsSpellKnown,sid)==true or (C_SpellBook and C_SpellBook.IsSpellKnown and A.safe(C_SpellBook.IsSpellKnown,sid)==true)
 end
--- The spell now on the cursor, if it is one you know.
-local function cursorKnown()
- local kind,a,b,c=GetCursorInfo()
- if kind~='spell' then return false end
- for _,v in ipairs({c,a,b}) do local k=knows(v); if k~=nil then return k end end
- return true -- cannot tell: trust it
-end
--- The macro in an action slot. For a macro that casts a spell the game may report that
--- spell instead of the macro, so it is found by name, then by its spell, then by icon.
-local function macroOf(slot,id)
- local name=A.safe(GetActionText,slot)
- if A.public(name) and type(name)=='string' and name~='' then
-  local i=A.safe(GetMacroIndexByName,name); if type(i)=='number' and i>0 then return i end
- end
- local icon=A.safe(GetActionTexture,slot)
- local total=(A.safe(GetNumMacros) or 0); local char=select(2,GetNumMacros()) or 0
- local function each(fn)
-  for i=1,total do if fn(i) then return i end end
-  for i=121,120+char do if fn(i) then return i end end
- end
- local bySpell=type(id)=='number' and GetMacroSpell and each(function(i) return A.safe(GetMacroSpell,i)==id end)
- if bySpell then return bySpell end
- local byIcon=icon and each(function(i) local _,ic=GetMacroInfo(i); return ic==icon end)
- if byIcon then return byIcon end
- if type(id)=='number' and GetMacroInfo(id) then return id end
-end
-local function slotEmpty(slot) return A.safe(HasAction,slot)~=true end
--- Fill pages 2 and 3. quiet=true skips chat unless something is wrong.
-local function fillNow(quiet)
- local d=rdb()
- local base={1,6,5} -- caster main bar, bottom left, bottom right
- local book=spellbookRanks()
- d.owned=type(d.owned)=='table' and d.owned or {}
- local swapped,missing,failed=0,{},{}
- -- Page 2 is yours: ABR never fills or changes it. Only page 3 (Rank 1) is filled.
- for n,pages in pairs({[3]=third}) do
-  -- Never write over a page someone else filled.
-  for _,pg in ipairs(pages) do
-   if not d.owned[pg] then
-    for i=1,12 do if not slotEmpty((pg-1)*12+i) then
-     if not quiet or not d.warned then say('page '..pg..' already has actions, so rank page '..n..' was not filled. Clear it or pick other bars.') end
-     d.warned=true;return
-    end end
-   end
-  end
-  local want=n==3 and 1 or (d[2] or 2) -- page 3 is always the lowest rank
-  for row=1,3 do
-   local pg=pages[row];d.owned[pg]=true
-   for i=1,12 do
-    local src,dst=(base[row]-1)*12+i,(pages[row]-1)*12+i
-    local kind,id=GetActionInfo(src)
-    local dkind=GetActionInfo(dst)
-    local placed=false
-    -- Macros are yours to add on pages 2 and 3: never copied from page 1, never overwritten.
-    if kind=='macro' or dkind=='macro' then kind='keep' end
-    if kind=='spell' and A.public(id) and type(id)=='number' then
-     -- Always fill the slot: the exact rank from the spellbook, else the spell by name with
-     -- that rank, else the nearest known rank, else the spell from page 1.
-     local name=spellName(id)
-     local list=book[name or '']
-     local exact,near
-     for _,e in ipairs(list or {}) do
-      if e.rank==want then exact=e end
-      if e.rank and e.rank<=want and (not near or e.rank>near.rank) then near=e end
-     end
-     local tries={}
-     if exact then tries[#tries+1]=exact.id end
-     if near then tries[#tries+1]=near.id end
-     tries[#tries+1]=id
-     for n,t in ipairs(tries) do
-      ClearCursor();pcall(pickSpell,t)
-      -- A rank you have not learned would leave an empty-looking slot: skip it (page 1's spell is always kept).
-      if GetCursorInfo() and t~=id and not cursorKnown() then ClearCursor() end
-      if GetCursorInfo() then
-       if t~=id then swapped=swapped+1 end
-       if not exact and n>1 and t==(near and near.id) then missing[name or '?']=near.rank end
-       break
-      end
-     end
-     placed=true
-    elseif kind=='item' and A.public(id) then pickItem(id);placed=true
-    end
-    if placed and not GetCursorInfo() then local f=(row==1 and 'main bar ' or (row==2 and 'bottom left bar ' or 'bottom right bar '))..'button '..i..' ('..tostring(kind)..')'; if not failed[f] then failed[f]=true; failed[#failed+1]=f end end
-    if placed and GetCursorInfo() then PlaceAction(dst);ClearCursor()
-     if kind=='spell' then
-      local _,got=GetActionInfo(dst)
-      local gotRank,floor
-      local list=book[spellName(id) or '']
-      for _,e in ipairs(list or {}) do
-       if e.id==got then gotRank=e.rank end
-       if e.rank and e.rank<=want and knows(e.id) and (not floor or e.rank>floor) then floor=e.rank end
-      end
-      if (gotRank and floor and gotRank<floor) or (not A.public(got)) then
-       ClearCursor();pcall(pickSpell,id);if GetCursorInfo() then PlaceAction(dst) end;ClearCursor()
-      end
-     end
-    elseif kind~='keep' and not slotEmpty(dst) then PickupAction(dst);ClearCursor() end
-   end
-  end
- end
- d.warned=nil
- if quiet then return true end
- do
-  say(('page 3 filled with Rank 1. Page 2 is yours and was not touched.'))
-  for name,rk in pairs(missing) do say(name..' only goes up to Rank '..rk..' for you so far; using that.') end
-  for _,f in ipairs(failed) do say('could not copy '..f..' from page 1. Tell Claude.') end
- end
- return true
-end
 -- Your own bars (page 1: main, bottom left, bottom right) get the highest rank you know of
--- every ranked spell. Runs at login and with /abr ranks max. Out of combat only.
-function A.maxRanks(quiet)
- if A.combat() then if not quiet then say('leave combat first') end;return end
- if GetCursorInfo() then if not quiet then say('empty your cursor first') end;return end
+-- every ranked spell. Only runs when /abr ranks max is typed. Out of combat only.
+local function maxRanks()
+ if A.combat() then say('leave combat first');return end
+ if GetCursorInfo() then say('empty your cursor first');return end
  local book=spellbookRanks()
  local get=(C_CVar and C_CVar.GetCVar) or GetCVar;local set=(C_CVar and C_CVar.SetCVar) or SetCVar
  local sfx=A.safe(get,'Sound_EnableSFX')
@@ -395,84 +295,75 @@ function A.maxRanks(quiet)
  end)
  ClearCursor()
  if sfx=='1' then pcall(set,'Sound_EnableSFX','1') end
- if fixed>0 or not quiet then say('page 1: '..fixed..' spells set to their highest rank.') end
-end
--- Everything the pages are built from: page 1's 36 slots, the chosen ranks, the spells and
--- macros you know. When it has not changed, the pages are left alone.
-local function signature()
- local d=rdb()
- local parts={tostring(d[2]),tostring(d[3])}
- for _,pg in ipairs({1,6,5}) do
-  for i=1,12 do local kind,id=GetActionInfo((pg-1)*12+i);parts[#parts+1]=tostring(kind)..':'..tostring(A.public(id) and id or '?') end
- end
- local book=spellbookRanks();local names={}
- for name,list in pairs(book) do local ids={} for _,e in ipairs(list) do ids[#ids+1]=e.id end;names[#names+1]=name..'='..table.concat(ids,',') end
- table.sort(names);parts[#parts+1]=table.concat(names,';')
- local g,c=0,0;if GetNumMacros then g,c=GetNumMacros() end;parts[#parts+1]=tostring(g)..'/'..tostring(c)
- if GetMacroInfo then
-  local function add(i) local n,ic=GetMacroInfo(i);if n then parts[#parts+1]=tostring(n)..'#'..tostring(ic) end end
-  for i=1,g or 0 do add(i) end;for i=121,120+(c or 0) do add(i) end
- end
- return table.concat(parts,'|')
-end
--- Picking up and placing actions makes the game's pickup sounds, so sound effects are
--- muted while ABR fills, and filling only happens when something changed.
-function A.fillRanks(quiet,force)
- local d=rdb()
- if not d.on or not active then return end
- if A.combat() then pending=true;return end
- pending=false
- if GetCursorInfo() then if not quiet then say('empty your cursor first') end;pending=true;return end
- local sig=signature()
- if not force and d.sig==sig then return true end -- pages already good
- local get=(C_CVar and C_CVar.GetCVar) or GetCVar;local set=(C_CVar and C_CVar.SetCVar) or SetCVar
- local sfx=A.safe(get,'Sound_EnableSFX')
- if sfx=='1' then pcall(set,'Sound_EnableSFX','0') end
- local ok,err=pcall(fillNow,quiet)
- local filled=ok and err==true
- ClearCursor()
- if sfx=='1' then pcall(set,'Sound_EnableSFX','1') end
- if not ok then
-  if proxy and not A.combat() then pcall(proxy.SetAttribute,proxy,'state-bank','shield') end
-  say('could not fill the rank pages, back on page 1: '..tostring(err));return
- end
- if not filled then return end -- a page was in use, so it was not filled
- d.sig=signature() -- the pages themselves are not part of it, so this matches until something real changes
- return true
+ say('page 1: '..fixed..' spells set to their highest rank.')
 end
 function A.ranksCommand(msg)
  local d=rdb()
- local a,b=msg:match('^ranks%s+(%d)%s+(%d+)$')
  if msg=='ranks on' or msg=='ranks off' then
   if A.combat() then say('leave combat first');return end
   d.on=msg=='ranks on'
   if d.on then ABRPagingDB.enabled=true end
   ReloadUI();return
- elseif a then
-  a,b=tonumber(a),tonumber(b)
-  if a~=2 then say('only page 2 can be set: page 1 is your highest ranks, page 3 is Rank 1.');return end
-  d[a]=b;say('page '..a..' will use Rank '..b..'.');A.fillRanks(false,true)
-  return
- elseif msg=='ranks fill' then A.fillRanks(false,true);return
- elseif msg=='ranks max' then A.maxRanks(false);return end
- say('rank pages '..(d.on and 'ON' or 'OFF')..'. Page 1 = your bars at highest rank, page 2 = Rank '..(d[2] or 2)..', page 3 = Rank 1. Macros on pages 2 and 3 are yours to add.')
- say('/abr ranks on|off, /abr ranks 2 5 (page 2 uses Rank 5), /abr ranks fill (refill now), /abr ranks max (page 1 to highest ranks).')
+ elseif msg=='ranks max' then maxRanks();return end
+ say('three pages '..(d.on and 'ON' or 'OFF')..'. Pages 1, 2 and 3 are all yours; ABR never fills or changes them.')
+ say('/abr ranks on|off turns the third page on or off. /abr ranks max sets page 1 spells to your highest ranks, only when you type it.')
 end
-local mx=CreateFrame('Frame');mx:RegisterEvent('PLAYER_LOGIN')
-mx:SetScript('OnEvent',function() C_Timer.After(4,function() A.maxRanks(true) end) end)
-local rf=CreateFrame('Frame')
-rf:RegisterEvent('PLAYER_REGEN_ENABLED');rf:RegisterEvent('SPELLS_CHANGED');rf:RegisterEvent('ACTIONBAR_SLOT_CHANGED');rf:RegisterEvent('UPDATE_MACROS')
-local filling=false
-rf:SetScript('OnEvent',function(_,event,slot)
- if not A.rankMode() or not active or filling then return end
- if event=='ACTIONBAR_SLOT_CHANGED' then
-  -- Only your own page 1 bars trigger a refill.
-  if type(slot)~='number' or not (slot<=12 or (slot>60 and slot<=72) or (slot>48 and slot<=60)) then return end
- elseif event=='PLAYER_REGEN_ENABLED' and not pending then return end
- rf.wait=.5
-end)
-rf:SetScript('OnUpdate',function(_,dt)
- if not rf.wait then return end
- rf.wait=rf.wait-dt;if rf.wait>0 then return end
- rf.wait=nil;filling=true;pcall(A.fillRanks,true);filling=false
-end)
+
+---------------------------------------------------------------- custom page keys
+-- /abr pagekeys: press your key for "page up", then your key for "page down".
+-- Any key, mouse button or wheel, with Shift / Ctrl / Alt. Escape cancels.
+-- /abr pagekeys reset goes back to Shift + mouse wheel.
+local function rebind()
+ if not active or not proxy or A.combat() then return end
+ pcall(ClearOverrideBindings,proxy)
+ if equipClick and A.refreshEquipmentBindings then A.refreshEquipmentBindings()
+ else
+  SetOverrideBindingClick(proxy,true,pageKey('up'),'ABRPagingSwitch','LeftButton')
+  SetOverrideBindingClick(proxy,true,pageKey('down'),'ABRPagingSwitch','RightButton')
+ end
+end
+local catcher
+local function combo(key)
+ local m=''
+ if IsAltKeyDown() then m=m..'ALT-' end
+ if IsControlKeyDown() then m=m..'CTRL-' end
+ if IsShiftKeyDown() then m=m..'SHIFT-' end
+ return m..key
+end
+local function capture()
+ if A.combat() then say('leave combat to set page keys.');return end
+ if not catcher then
+  local f=CreateFrame('Frame','ABRPageKeyCatcher',UIParent,'BackdropTemplate')
+  f:SetSize(340,90);f:SetPoint('CENTER',0,120);f:SetFrameStrata('DIALOG');f:EnableMouse(true);f:EnableMouseWheel(true);f:EnableKeyboard(true)
+  if f.SetBackdrop then f:SetBackdrop({bgFile='Interface\\Buttons\\WHITE8x8',edgeFile='Interface\\Buttons\\WHITE8x8',edgeSize=2});f:SetBackdropColor(.05,.05,.06,.92);f:SetBackdropBorderColor(.85,.7,.3,1) end
+  f.text=f:CreateFontString(nil,'OVERLAY','GameFontHighlight');f.text:SetPoint('TOPLEFT',12,-12);f.text:SetPoint('BOTTOMRIGHT',-12,12);f.text:SetJustifyH('CENTER')
+  local function take(key)
+   if key=='ESCAPE' then f:Hide();say('page keys unchanged.');return end
+   if key:match('SHIFT$') or key:match('CTRL$') or key:match('ALT$') then return end -- wait for the real key
+   local k=combo(key)
+   if f.step=='up' then f.up=k;f.step='down';f.text:SetText('Page UP: |cffffd100'..nice(k)..'|r\n\nNow press your key for |cffffd100page DOWN|r')
+   else
+    if k==f.up then f.text:SetText('That is already page up. Pick a different key for |cffffd100page DOWN|r');return end
+    ABRPagingDB=type(ABRPagingDB)=='table' and ABRPagingDB or {}
+    ABRPagingDB.upKey=f.up;ABRPagingDB.downKey=k;f:Hide();rebind()
+    say('page keys: up = '..nice(f.up)..', down = '..nice(k)..'. /abr pagekeys reset for Shift+wheel.')
+   end
+  end
+  f:SetScript('OnKeyDown',function(_,key) if f.SetPropagateKeyboardInput then f:SetPropagateKeyboardInput(false) end;take(key) end)
+  f:SetScript('OnMouseWheel',function(_,d) take(d>0 and 'MOUSEWHEELUP' or 'MOUSEWHEELDOWN') end)
+  f:SetScript('OnMouseDown',function(_,b) local map={LeftButton='BUTTON1',RightButton='BUTTON2',MiddleButton='BUTTON3',Button4='BUTTON4',Button5='BUTTON5'};if map[b] then take(map[b]) end end)
+  f:SetScript('OnEvent',function() if f:IsShown() then f:Hide();say('page keys unchanged (combat started).') end end)
+  f:RegisterEvent('PLAYER_REGEN_DISABLED')
+  catcher=f
+ end
+ catcher.step='up';catcher.up=nil
+ catcher.text:SetText('Press your key for |cffffd100page UP|r\n(any key, mouse button or wheel, with Shift/Ctrl/Alt)\n|cff999999Escape cancels|r')
+ catcher:Show()
+end
+function A.pageKeysCommand(msg)
+ if msg=='pagekeys reset' then
+  if A.combat() then say('leave combat to reset page keys.');return end
+  if type(ABRPagingDB)=='table' then ABRPagingDB.upKey=nil;ABRPagingDB.downKey=nil end
+  rebind();say('page keys back to Shift + wheel up / down.')
+ else capture() end
+end

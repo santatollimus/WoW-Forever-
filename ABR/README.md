@@ -1,7 +1,7 @@
 # ABR | Core UI
 
 A configurable UI for WoW Forever (interface 16001): unit frames, party frames and active action
-bars, plus a set of small quality-of-life tools. Version 1.1.0-alpha.142 (alpha: expect rough edges).
+bars, plus a set of small quality-of-life tools. Version 1.1.0-alpha.176 (alpha: expect rough edges).
 
 ## Install
 Copy the `ABR` folder into `Interface/AddOns`, start the game, and type `/abr edit` to arrange your
@@ -13,12 +13,12 @@ frames. Click the small toolbox button on screen (or type `/abr help`) for every
   outline on the member you have targeted.
 - **Selective nameplates** (`/abr nameplates`): enemy health bars hidden, enemy names above heads
   (V toggles them), your target's name breathing in color.
-- **Action bars** with paging (`/abr paging on`): Shift+mouse wheel swaps weapon sets (`/abr equip`),
-  or, per character, steps through spell-rank pages (`/abr ranks on`).
+- **Action bars** with paging (`/abr paging on`): Shift+mouse wheel (or your own keys, `/abr pagekeys`) swaps weapon sets (`/abr equip`),
+  or, per character, steps through three pages of your own (`/abr ranks on`).
 - **Murphy's Campsite** (`/abr camp`): a campfire utility belt with Scrolls and Elixirs roll-outs,
   potions, Munchies (food) and Sippies (drink) that pick the best item in your bags.
 - **Flight master map** opens full size with clickable flight points.
-- **Murphy's Chat Log** (`/abr chat`): native folder tabs, flush panel, reserved composer strip, compact native controls menu.
+- **Murphy's Chat Log** (`/abr chat`): native folder tabs, flush panel, reserved composer strip, compact native controls menu. Known player levels appear beside names (including whispers); /abr chat levels on/off. A tilde marks a level last observed over 15 minutes ago.
 - **Toolbox**: buttons for every command and a slider for the size of combat numbers.
 
 ## Commands

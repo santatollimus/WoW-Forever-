@@ -113,7 +113,13 @@ function A.manaPanel()
  local p=A.manaEditor;for _,v in ipairs(p.specs) do p.toggles[v[1]]:SetText(v[2]..(cfg[v[1]] and ': ON' or ': OFF')) end;for k,f in pairs(p.fields) do f:SetText(tostring(cfg[k])) end;p:Show()
 end
 function A.buildEditor()
- local p=panel(310,910);A.editor=p;p:ClearAllPoints();p:SetPoint('CENTER',UIParent,'CENTER',0,0);label(p,'ABR / Layout editor',16,12);button(p,'Lock',230,8,65,function() A.toggle(false) end)
+ local p=panel(310,910);A.editor=p;p:ClearAllPoints();p:SetPoint('CENTER',UIParent,'CENTER',0,0);label(p,'ABR / Layout editor',16,12);button(p,'Done',230,8,65,function() A.toggle(false) end)
+ -- Undo: everything moved since edit mode opened goes back. Escape closes edit mode (keeps changes).
+ button(p,'Undo',160,8,65,function() if A.undoEdit then A.undoEdit() end end)
+ p:EnableKeyboard(true);p:SetScript('OnKeyDown',function(self,key)
+  if key=='ESCAPE' and not A.combat() then if self.SetPropagateKeyboardInput then self:SetPropagateKeyboardInput(false) end;A.toggle(false)
+  elseif self.SetPropagateKeyboardInput and not A.combat() then self:SetPropagateKeyboardInput(true) end
+ end)
  local title=label(p,'Select a component',16,44);local entries={};local swatches={};local selectedIndex=1
  button(p,'<',16,65,38,function() selectedIndex=(selectedIndex-2)%#A.order+1;A.inspect(A.order[selectedIndex]) end);button(p,'>',256,65,38,function() selectedIndex=selectedIndex%#A.order+1;A.inspect(A.order[selectedIndex]) end)
  local idx=label(p,'',75,70)
@@ -144,13 +150,59 @@ function A.buildEditor()
  function A.inspect(id) if not id then return end;minimal:SetText(ABRDB.minimalUnits and 'Minimal: ON' or 'Minimal: OFF');collapse:SetText(ABRDB.autoCollapse~=false and 'Auto-collapse: ON' or 'Auto-collapse: OFF');A.selected=id;for i,k in ipairs(A.order) do if k==id then selectedIndex=i;break end end;local d=ABRDB.elements[id];title:SetText(d.label);idx:SetText(selectedIndex..' / '..#A.order);for k,e in pairs(entries) do e:SetText(tostring((k=='opacity' or k:find('Opacity',1,true)) and math.floor(d[k]*100+.5) or d[k])) end;for k,b in pairs(swatches) do b:SetText(d[k]);b:GetFontString():SetTextColor(A.rgb(d[k])) end;auto:SetText(d.autoPower and 'Auto power: ON' or 'Auto power: OFF');tips:SetText(d.tooltips and 'Tooltips: ON' or 'Tooltips: OFF');vis:SetText(d.visible and 'Visible: YES' or 'Visible: NO');snap:SetText(ABRDB.snap and 'Snap: ON' or 'Snap: OFF') end
  for id,f in pairs(A.frames) do local eid=id;local o=CreateFrame('Frame',nil,UIParent,'BackdropTemplate');o:SetAllPoints(f);o:SetFrameStrata('HIGH');o:SetFrameLevel(100);o:SetBackdrop({edgeFile='Interface\\Buttons\\WHITE8X8',edgeSize=1});o:SetBackdropBorderColor(.8,.65,1,.9);o:EnableMouse(true);o:Hide();f.overlay=o;o.abrID=eid;local actionGuide= (A.defaults[eid].group=='actions' or A.defaults[eid].group=='menu');if actionGuide then o:EnableMouse(false) end
  local handle=CreateFrame('Frame',nil,o);handle:SetSize(9,9);handle:SetPoint('BOTTOMRIGHT',eid=='e47' and 12 or 0,eid=='e47' and -12 or 0);handle:EnableMouse(true);local t=handle:CreateTexture(nil,'OVERLAY');t:SetAllPoints();t:SetColorTexture(.8,.65,1,1)
- local function start(widget,resize) if A.combat() then return end;A.inspect(eid);local d=ABRDB.elements[eid];local x,y=GetCursorPosition();local sx,sy,sw,sh=d.x,d.y,d.w,d.h;widget:SetScript('OnUpdate',function(self) if A.combat() or not A.edit or not IsMouseButtonDown('LeftButton') then self:SetScript('OnUpdate',nil);A.nativeLayout();return end;local nx,ny=GetCursorPosition();local sc=UIParent:GetEffectiveScale()*A.scale();local dx,dy=(nx-x)/sc,(y-ny)/(UIParent:GetEffectiveScale()*A.scaleY());local function round(v) local n=ABRDB.snap and 10 or 1;return math.floor(v/n+.5)*n end;if resize then d.w=math.max(1,round(sw+dx));d.h=math.max(1,round(sh+dy)) else d.x=round(sx+dx);d.y=round(sy+dy) end;A.apply(eid);A.inspect(eid) end) end
+ local function start(widget,resize) if A.combat() then return end;A.inspect(eid);local d=ABRDB.elements[eid];local x,y=GetCursorPosition();local sx,sy,sw,sh=d.x,d.y,d.w,d.h;widget:SetScript('OnUpdate',function(self) if A.combat() or not A.edit or not IsMouseButtonDown('LeftButton') then self:SetScript('OnUpdate',nil);if A.hideGuides then A.hideGuides() end;A.nativeLayout();return end;local nx,ny=GetCursorPosition();local sc=UIParent:GetEffectiveScale()*A.scale();local dx,dy=(nx-x)/sc,(y-ny)/(UIParent:GetEffectiveScale()*A.scaleY());local function round(v) local n=ABRDB.snap and 10 or 1;return math.floor(v/n+.5)*n end;if resize then d.w=math.max(1,round(sw+dx));d.h=math.max(1,round(sh+dy)) else d.x=round(sx+dx);d.y=round(sy+dy) end;A.apply(eid);A.inspect(eid);if A.alignGuides then A.alignGuides(A.frames[eid]) end end) end
  o:SetScript('OnMouseDown',function(_,b) if b=='LeftButton' then start(o,false) else A.inspect(eid) end end);handle:SetScript('OnMouseDown',function() start(handle,true) end);if eid=='e47' then local mover=CreateFrame('Frame',nil,o);mover:SetSize(150,18);mover:SetPoint('BOTTOMRIGHT',o,'TOPRIGHT',0,3);mover:EnableMouse(true);local bg=mover:CreateTexture(nil,'BACKGROUND');bg:SetAllPoints();bg:SetColorTexture(.18,.14,.28,.95);local text=mover:CreateFontString(nil,'OVERLAY','GameFontNormalSmall');text:SetAllPoints();text:SetText('All primary bars');mover:SetScript('OnMouseDown',function() start(mover,false) end) end
  end
 end
 function A.toggle(on)
  if on and A.combat() then A.say('Edit mode is unavailable in combat.');return end
+ if on and not A.edit then local function cp(t) local r={} for k,v in pairs(t) do r[k]=type(v)=='table' and cp(v) or v end return r end;A.editSnapshot={elements=cp(ABRDB.elements or {}),action=cp(ABRDB.action or {})} end
  A.edit=on;if A.updateMinimap then A.updateMinimap() end;if not A.editor then return end;A.editor:SetShown(on);if not on then picker:Hide();if A.markersEditor then A.markersEditor:Hide() end;if A.unitTextEditor then A.unitTextEditor:Hide() end;if A.manaEditor then A.manaEditor:Hide() end end
  for _,f in pairs(A.frames) do if f.overlay then f.overlay:SetShown(on);f.overlay:EnableMouse(on and A.defaults[f.overlay.abrID or 'e1'].group~='actions' and A.defaults[f.overlay.abrID or 'e1'].group~='menu') end end
  if not A.combat() then A.refresh();if A.applyActions then A.applyActions() end end;if on then A.inspect(A.selected or A.order[1]) end
+end
+
+-- Undo button: put back every element and the action bars as they were when edit mode opened.
+function A.undoEdit()
+ if A.combat() or not A.editSnapshot then return end
+ local function cp(t) local r={} for k,v in pairs(t) do r[k]=type(v)=='table' and cp(v) or v end return r end
+ -- In place: other parts of ABR keep references to these tables.
+ local function restore(live,saved) for k in pairs(live) do if saved[k]==nil then live[k]=nil end end;for k,v in pairs(saved) do live[k]=type(v)=='table' and cp(v) or v end end
+ restore(ABRDB.elements,A.editSnapshot.elements)
+ restore(ABRDB.action,A.editSnapshot.action)
+ A.refresh();if A.applyActions then A.applyActions() end
+ if A.selected then A.inspect(A.selected) end
+ A.say('layout put back to how it was when edit mode opened.')
+end
+
+-- Alignment guides: while you drag a piece, a line shows across the screen when one of its
+-- edges or its center lines up with another piece (left, center, right / top, middle, bottom).
+local guideLayer,guideLines
+local TOL=3
+local function line(i)
+ guideLines=guideLines or {}
+ if not guideLines[i] then local t=guideLayer:CreateTexture(nil,'OVERLAY');t:SetColorTexture(.22,1,.08,.85);guideLines[i]=t end
+ return guideLines[i]
+end
+function A.hideGuides() if guideLines then for _,t in ipairs(guideLines) do t:Hide() end end end
+function A.alignGuides(moving)
+ if not moving or not moving.GetLeft then return end
+ if not guideLayer then guideLayer=CreateFrame('Frame',nil,UIParent);guideLayer:SetAllPoints();guideLayer:SetFrameStrata('TOOLTIP');guideLayer:EnableMouse(false) end
+ A.hideGuides()
+ local l,r,t,b=moving:GetLeft(),moving:GetRight(),moving:GetTop(),moving:GetBottom()
+ if not (l and r and t and b) then return end
+ local mx,my={l,(l+r)/2,r},{t,(t+b)/2,b}
+ local n,vx,hy=0,{},{}
+ local others={}
+ for _,f in pairs(A.frames or {}) do if f~=moving and f:IsShown() then others[#others+1]=f end end
+ if A.sideFrames then for _,f in pairs(A.sideFrames) do if f~=moving and f:IsShown() then others[#others+1]=f end end end
+ for _,f in ipairs(others) do
+  local ol,orr,ot,ob=f:GetLeft(),f:GetRight(),f:GetTop(),f:GetBottom()
+  if ol and orr and ot and ob then
+   for _,a in ipairs(mx) do for _,o in ipairs({ol,(ol+orr)/2,orr}) do if math.abs(a-o)<=TOL then vx[math.floor(o+.5)]=true end end end
+   for _,a in ipairs(my) do for _,o in ipairs({ot,(ot+ob)/2,ob}) do if math.abs(a-o)<=TOL then hy[math.floor(o+.5)]=true end end end
+  end
+ end
+ for x in pairs(vx) do n=n+1;local g=line(n);g:ClearAllPoints();g:SetPoint('TOP',UIParent,'TOPLEFT',x,0);g:SetPoint('BOTTOM',UIParent,'BOTTOMLEFT',x,0);g:SetWidth(1);g:Show() end
+ for y in pairs(hy) do n=n+1;local g=line(n);g:ClearAllPoints();g:SetPoint('LEFT',UIParent,'BOTTOMLEFT',0,y);g:SetPoint('RIGHT',UIParent,'BOTTOMRIGHT',0,y);g:SetHeight(1);g:Show() end
 end

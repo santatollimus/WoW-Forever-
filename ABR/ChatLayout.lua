@@ -1,7 +1,7 @@
 -- Murphy's Chat Log. Keep Blizzard chat, native tabs, filters and embedded views.
 -- Only the main dock's layout and chrome are managed; all native chat padding is cleared.
 local A=ABR
-local defaults={enabled=true,hideIdle=true,x=0,y=0,composerHeight=32,background=.78,menu=true}
+local defaults={enabled=true,hideIdle=true,x=0,y=0,composerHeight=32,background=.78,menu=true,playerLevels=true}
 local settingsPanel,backdrop,menuButton,popup,queued,applying,lastError
 local anchors,sizes,insets,hidden,alphas,mouse,topGaps={},{},{},{},{},{},{}
 local stripHeight=32
@@ -328,17 +328,17 @@ local fields={}
 local function sync()
  if not settingsPanel then return end
  local d=db()
- settingsPanel.enable:SetChecked(d.enabled);settingsPanel.idle:SetChecked(d.hideIdle);settingsPanel.menu:SetChecked(d.menu)
+ settingsPanel.enable:SetChecked(d.enabled);settingsPanel.idle:SetChecked(d.hideIdle);settingsPanel.menu:SetChecked(d.menu);settingsPanel.levels:SetChecked(d.playerLevels)
  for k,e in pairs(fields) do
   local v=d[k]
   if v==nil and main() then v=k=='width' and main():GetWidth() or k=='height' and main():GetHeight() or 0 end
   if not e:HasFocus() then e:SetText(tostring(math.floor((v or 0)*100+.5)/100)) end
  end
 end
-local function change(k,v) db()[k]=v;A.applyChatLayout();sync() end
+local function change(k,v) db()[k]=v;A.applyChatLayout();if k=='playerLevels' and A.chatLevelsRefresh then A.chatLevelsRefresh() end;sync() end
 local function makeSettings()
  local p=CreateFrame('Frame','ABRChatLayoutPanel',UIParent,'BackdropTemplate');settingsPanel=p
- p:SetSize(390,355);p:SetPoint('CENTER',UIParent,'CENTER',290,0);p:SetFrameStrata('DIALOG')
+ p:SetSize(390,385);p:SetPoint('CENTER',UIParent,'CENTER',290,0);p:SetFrameStrata('DIALOG')
  p:EnableMouse(true);p:SetMovable(true);p:SetClampedToScreen(true);p:RegisterForDrag('LeftButton')
  p:SetScript('OnDragStart',p.StartMoving);p:SetScript('OnDragStop',p.StopMovingOrSizing)
  p:SetBackdrop({bgFile=white,edgeFile=white,edgeSize=1});p:SetBackdropColor(.10,.11,.14,.98);p:SetBackdropBorderColor(.35,.36,.42,1)
@@ -352,9 +352,10 @@ local function makeSettings()
  p.enable=checkbox('enabled',"Enable Murphy's Chat Log",35)
  p.idle=checkbox('hideIdle','Hide composer when not typing',61)
  p.menu=checkbox('menu','Compact chat controls menu',87)
+ p.levels=checkbox('playerLevels','Show known player levels in chat',113)
  local rows={{'x','Panel X from left',0,2000,1},{'y','Panel Y from bottom',0,2000,1},{'width','Panel width',200,3000,1},{'height','Panel height (includes composer)',135,2000,1},{'composerHeight','Composer height',24,55,1},{'background','Background opacity (0–1)',0,1,.05}}
  for i,row in ipairs(rows) do
-  local key,label,lo,hi,step=row[1],row[2],row[3],row[4],row[5];local y=117+(i-1)*30
+  local key,label,lo,hi,step=row[1],row[2],row[3],row[4],row[5];local y=143+(i-1)*30
   local l=p:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall');l:SetPoint('TOPLEFT',17,-(y+6));l:SetText(label)
   local e=CreateFrame('EditBox',nil,p,'InputBoxTemplate');fields[key]=e;e:SetSize(65,22);e:SetPoint('TOPRIGHT',-51,-y);e:SetAutoFocus(false)
   e:SetScript('OnEnterPressed',function(self) local v=tonumber(self:GetText());self:ClearFocus();if v then change(key,limit(v,lo,hi,lo)) else sync() end end)
@@ -364,7 +365,7 @@ local function makeSettings()
    b:SetScript('OnClick',function() change(key,limit((tonumber(db()[key]) or tonumber(e:GetText()) or lo)+delta,lo,hi,lo)) end)
   end
  end
- local hint=p:CreateFontString(nil,'OVERLAY','GameFontDisableSmall');hint:SetPoint('TOPLEFT',16,-300);hint:SetText('Enter saves values. Settings apply outside combat.')
+ local hint=p:CreateFontString(nil,'OVERLAY','GameFontDisableSmall');hint:SetPoint('TOPLEFT',16,-326);hint:SetText('Enter saves values. Settings apply outside combat.')
  local b=CreateFrame('Button',nil,p,'UIPanelButtonTemplate');b:SetSize(170,24);b:SetPoint('BOTTOMLEFT',14,12);b:SetText('Flush preset')
  b:SetScript('OnClick',function() local d=db();d.x=0;d.y=0;A.applyChatLayout();sync() end)
  if UISpecialFrames then tinsert(UISpecialFrames,'ABRChatLayoutPanel') end
@@ -373,6 +374,7 @@ end
 function A.chatLayoutCommand(msg)
  local d=db()
  if msg=='chat on' or msg=='chat off' then change('enabled',msg=='chat on');A.say("Murphy's Chat Log "..(d.enabled and 'ON' or 'OFF'));return end
+ if msg=='chat levels on' or msg=='chat levels off' then change('playerLevels',msg=='chat levels on');A.say('Chat player levels '..(d.playerLevels and 'ON' or 'OFF'));return end
  if msg=='chat probe' then
   local x,y=current()
   A.say('Chat: enabled='..tostring(d.enabled)..' actual X/Y='..tostring(x)..'/'..tostring(y)..' panel X/Y='..tostring(d.x)..'/'..tostring(d.y)..' W/H='..tostring(d.width)..'/'..tostring(d.height)..' footer='..tostring(stripHeight)..' error='..tostring(lastError or 'none'));return
