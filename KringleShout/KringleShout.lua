@@ -1,6 +1,10 @@
 -- Both shouts are warrior-only; stay idle on other classes. Saved settings are untouched.
 if select(2,UnitClass('player'))~='WARRIOR' then return end
 local battleButton
+local debuffs={}
+local function countIcons()
+ local n=2; for _,d in ipairs(debuffs) do if d.learned then n=n+1 end end; return n
+end
 local SPELL = 1160
 local spellName = C_Spell.GetSpellName(SPELL) or 'Demoralizing Shout'
 local spellIcon = C_Spell.GetSpellTexture(SPELL) or 132366
@@ -104,7 +108,7 @@ end
 local GAP=4
 local function clampPair(x,y,size)
  local w,h=UIParent:GetWidth(),UIParent:GetHeight()
- local lo,hi=-w/2+size/2,w/2-size*1.5-GAP
+ local lo,hi=-w/2+size/2,w/2-size/2-(countIcons()-1)*(size+GAP)
  return math.max(lo,math.min(hi,x)),math.max(-h/2+size/2,math.min(h/2-size/2,y))
 end
 local function placePair(x,y)
@@ -113,6 +117,11 @@ local function placePair(x,y)
  b:ClearAllPoints(); b:SetPoint('CENTER',UIParent,'CENTER',x,y)
  if battleButton then
   battleButton:ClearAllPoints(); battleButton:SetPoint('LEFT',b,'RIGHT',GAP,0)
+ end
+ local previous=battleButton or b
+ for _,d in ipairs(debuffs) do
+  d.button:SetSize(b:GetWidth(),b:GetWidth()); d.button:ClearAllPoints()
+  if d.learned then d.button:SetPoint("LEFT",previous,"RIGHT",GAP,0); previous=d.button end
  end
  KringleShoutDB.x=x; KringleShoutDB.y=y
  KringleShoutDB.battleX=nil; KringleShoutDB.battleY=nil
@@ -129,7 +138,7 @@ b:SetScript('OnEnter',function(self)
  GameTooltip:AddLine('Bound spell ID: '..tostring(self:GetAttribute('spell1')),.8,.8,.8)
  GameTooltip:AddLine(cast and ('Estimated debuff: '..math.max(0,math.ceil(demoExpires-GetTime()))..'s') or state=='red' and 'Ready: enough rage' or 'Waiting',1,1,1)
  if unavailable and active and not cast then GameTooltip:AddLine('Rage data restricted by client.',1,.6,.2) end
- GameTooltip:AddLine('Ctrl + drag either icon to move both; combat moves apply after combat.',.8,.8,.8)
+ GameTooltip:AddLine('Ctrl + drag any icon to move the bar; combat moves apply after combat.',.8,.8,.8)
  GameTooltip:AddLine('/ks size 26 | /ks reset',.8,.8,.8)
  GameTooltip:Show()
 end)
@@ -357,7 +366,7 @@ bb:SetScript('OnEnter',function(self)
  GameTooltip:SetOwner(self,'ANCHOR_TOP'); GameTooltip:SetText(bsName); GameTooltip:AddLine('Bound spell ID: '..tostring(self:GetAttribute('spell1')),.8,.8,.8)
  GameTooltip:AddLine(({green='Buff active',red='Ready to cast (buff may be unverified)',gray='Buff missing - waiting for rage',unknown='Buff status unavailable from client'})[bsState],1,1,1)
  if bsSource=='estimated' then GameTooltip:AddLine('Estimated duration: client aura restricted.',1,.6,.2) elseif bsSource=='unknown' then GameTooltip:AddLine('Aura unavailable; cast to start estimate.',1,.6,.2) end
- GameTooltip:AddLine('Ctrl + drag either icon to move both; combat moves apply after combat.',.8,.8,.8); GameTooltip:Show()
+ GameTooltip:AddLine('Ctrl + drag any icon to move the bar; combat moves apply after combat.',.8,.8,.8); GameTooltip:Show()
 end)
 bb:SetScript('OnLeave',function() GameTooltip:Hide() end)
 local be=CreateFrame('Frame')
@@ -458,13 +467,14 @@ local gd=makeGhost(spellIcon)
 local gb,gbi=makeGhost(C_Spell.GetSpellTexture(BS) or 132333)
 gd:SetPoint('LEFT',ghost,'LEFT',0,0); gb:SetPoint('LEFT',gd,'RIGHT',GAP,0)
 ghost:Hide()
+local extraGhosts={}
 local drag,pending
 local function ghostPosition()
  if not drag then return end
  local x,y=GetCursorPosition(); local scale=UIParent:GetEffectiveScale()
  local px,py=UIParent:GetCenter(); if not px or not py then return end
  x,y=clampPair(x/scale+drag.dx-px,y/scale+drag.dy-py,drag.size)
- ghost:ClearAllPoints(); ghost:SetPoint('CENTER',UIParent,'CENTER',x+(drag.size+GAP)/2,y)
+ ghost:ClearAllPoints(); ghost:SetPoint('CENTER',UIParent,'CENTER',x+(countIcons()-1)*(drag.size+GAP)/2,y)
  drag.x,drag.y=x,y
 end
 local function finishGhost()
@@ -483,7 +493,14 @@ local function startGhost(self,mouse)
  local cx,cy=GetCursorPosition(); local scale=UIParent:GetEffectiveScale()
  drag={dx=x-cx/scale,dy=y-cy/scale,size=b:GetWidth()}
  gd:SetSize(drag.size,drag.size); gb:SetSize(drag.size,drag.size)
- ghost:SetSize(2*drag.size+GAP,drag.size)
+ local prev=gb
+ for i,d in ipairs(debuffs) do
+  local f=extraGhosts[i]
+  if not f then f=makeGhost(d.texture); extraGhosts[i]=f end
+  f:ClearAllPoints(); f:SetSize(drag.size,drag.size); f:SetShown(d.learned)
+  if d.learned then f:SetPoint("LEFT",prev,"RIGHT",GAP,0); prev=f end
+ end
+ ghost:SetSize(countIcons()*drag.size+(countIcons()-1)*GAP,drag.size)
  gbi:SetTexture(C_Spell.GetSpellTexture(BS) or 132333)
  ghostPosition(); ghost:Show()
 end
@@ -530,4 +547,188 @@ SlashCmdList.KRINGLESHOUT=function(msg)
   print('Immersive mode:',KringleShoutDB.immersive and 'ON' or 'OFF','Battle renewal:',bsNeedsRenewal)
   print('Demo estimated duration:',KringleShoutDB.demoDuration or 45,'remaining:',demoExpires and math.max(0,math.ceil(demoExpires-GetTime())) or 0,'queued moves:',pending~=nil)
  elseif cmd=='' or cmd=='help' then print('/ks immersive [on|off] - toggle contextual visibility; /ks demotimer 45 - estimated duration.') end
+end
+
+-- Two compact target debuff indicators, using the original shout face and colors.
+-- No additional action bar, rage meter, text labels or screen effects.
+local function safeNumber(v) return readable(v) and type(v)=='number' end
+local function safeCall(fn,...)
+ if type(fn)~='function' then return nil end
+ local ok,a=pcall(fn,...); if ok and readable(a) then return a end
+end
+local function targetOK()
+ return safeCall(UnitExists,'target')==true and safeCall(UnitCanAttack,'player','target')==true and safeCall(UnitIsDeadOrGhost,'target')~=true
+end
+local function matchID(d,id)
+ if not safeNumber(id) then return false end
+ for _,v in ipairs(d.ranks) do if v==id then return true end end
+ return false
+end
+local function known(d)
+ for i=#d.ranks,1,-1 do
+  local id=d.ranks[i]
+  if safeCall(IsSpellKnown,id)==true or safeCall(IsPlayerSpell,id)==true then return id end
+ end
+end
+local function scan(d)
+ if not C_UnitAuras then return nil end
+ local secret=InCombatLockdown()
+ if C_Secrets and C_Secrets.ShouldAurasBeSecret then secret=safeCall(C_Secrets.ShouldAurasBeSecret)~=false end
+ local fn=C_UnitAuras.GetAuraDataBySpellName
+ if type(fn)=='function' then
+  local ok,a=pcall(fn,'target',d.name,'HARMFUL')
+  if ok and readable(a) then
+   if type(a)=='table' then return true,a end
+   if a==nil and not secret then return false end
+  end
+ end
+ local idx=C_UnitAuras.GetAuraDataByIndex
+ if type(idx)=='function' then
+  for i=1,40 do
+   local ok,a=pcall(idx,'target',i,'HARMFUL')
+   if not ok or not readable(a) then return nil end
+   if a==nil then if not secret then return false end; return nil end
+   if type(a)~='table' then return nil end
+   if (readable(a.name) and a.name==d.name) or matchID(d,a.spellId) then return true,a end
+   if not readable(a.name) or not readable(a.spellId) then secret=true end
+  end
+ end
+end
+local function buildDebuffGate(d)
+ if d.gate or d.gateTried or not d.learned or InCombatLockdown() then return end
+ d.gateTried=true
+ local c
+ local ok,err=pcall(function()
+  if not CustomAuraContainerAuraProcessingPolicy and C_AddOns and C_AddOns.LoadAddOn then C_AddOns.LoadAddOn('Blizzard_AuraContainer') end
+  local g={}; local ids={}; for _,id in ipairs(d.ranks) do ids[id]=true end
+  c=CreateFrame('AuraContainer',nil,UIParent,'CustomAuraContainerTemplate')
+  c:SetSize(1,1); c:SetPoint('BOTTOMLEFT',UIParent,'BOTTOMLEFT',0,0); c:SetAlpha(0); c:EnableMouse(false); c:SetEnabled(false)
+  c:SetAuraProcessingPolicy(CustomAuraContainerAuraProcessingPolicy.None)
+  c:AddAuraSlot('gate','HARMFUL',{candidateFilters={includeSpellIDs=ids},initializeFrame=function(button)
+   button:SetAllPoints(c); button:EnableMouse(false); button:SetScript('OnUpdate',function() g.seen=GetTime() end)
+  end})
+  c:SetUnit('target'); c:Show(); c:SetEnabled(true); c:UpdateAllAuras(); g.frame=c; d.gate=g
+ end)
+ if not ok then d.gateError=tostring(err); if c then pcall(function() c:SetEnabled(false); c:Hide() end) end end
+end
+local targetChangedAt=0
+local function resetDebuffs()
+ targetChangedAt=GetTime()
+ for _,d in ipairs(debuffs) do
+  d.expires=nil; d.castAt=nil; d.confirmed=false; d.swipeEnd=nil; d.estimated=false
+  if d.gate then d.gate.seen=nil; d.gate.confirmed=false; pcall(d.gate.frame.UpdateAllAuras,d.gate.frame) end
+ end
+end
+local function usable(d)
+ local ok,u,n=pcall(C_Spell.IsSpellUsable,d.id)
+ if ok and readable(u) and readable(n) then return u==true end
+ return false
+end
+local function updateDebuff(d)
+ if not d.learned then return end
+ local now=GetTime()
+ local state,source='gray','no target'
+ if active and targetOK() then
+  local ok,p,a=pcall(scan,d)
+  if not ok then p=nil end
+  local g=d.gate
+  local lit=g and g.seen and now-g.seen<.3 and now-targetChangedAt>.4
+  if p==true then
+   d.confirmed=true; d.estimated=false; source='aura'
+   if safeNumber(a.expirationTime) and a.expirationTime>0 then d.expires=a.expirationTime end
+   if lit then g.confirmed=true end
+  elseif p==false then
+   if not d.castAt or now-d.castAt>.7 then d.expires=nil; d.confirmed=false; d.estimated=false end
+   source='aura'
+  elseif lit then
+   g.confirmed=true; d.confirmed=true; d.estimated=false; source='native aura'
+  elseif g and g.confirmed and g.seen and now-g.seen>.6 then
+   d.expires=nil; d.confirmed=false; d.estimated=false; source='native expiry'
+   g.confirmed=false
+  elseif d.expires and now<d.expires then
+   d.estimated=true; d.confirmed=false; source='estimate'
+  else
+   d.confirmed=false; d.estimated=false; source='unverified'
+  end
+  if d.expires and now>=d.expires then d.expires=nil; d.estimated=false; if p~=true and not lit then d.confirmed=false end; source='expired' end
+  if d.confirmed or d.estimated then state='green'
+  elseif usable(d) then state='red' end
+ end
+ d.state,d.source=state,source
+ local c=({gray={.43,.43,.43},red={1,.12,.12},green={.15,1,.36}})[state]
+ -- Estimated duration uses amber instead of claiming a confirmed debuff.
+ if state=='green' and d.estimated then c={.95,.65,.15} end
+ d.rim:SetVertexColor(c[1],c[2],c[3]); d.icon:SetDesaturated(state=='gray')
+ local v=state=='gray' and .55 or 1; d.icon:SetVertexColor(v,v,v)
+ local left=d.expires and d.expires-now
+ if state=='green' and left and left>0 and left<=d.warning then
+  if d.swipeEnd~=d.expires then d.swipe:SetCooldown(d.expires-d.warning,d.warning); d.swipeEnd=d.expires end
+  d.swipe:Show()
+  d.rim:SetAlpha(.35+.65*(.5+.5*math.cos(now*10)))
+ else d.swipe:Hide(); d.swipeEnd=nil; d.rim:SetAlpha(1) end
+end
+local function makeDebuff(name,key,ranks,warning,durations)
+ local base=ranks[1]
+ local d={name=name,ranks=ranks,warning=warning,durations=durations,texture=C_Spell.GetSpellTexture(base) or 134400}
+ local f=CreateFrame('Button','KringleShout_'..key,UIParent,'SecureActionButtonTemplate'); d.button=f
+ f:SetSize(26,26); f:Hide(); f:EnableMouse(true); f:RegisterForClicks('LeftButtonDown','LeftButtonUp')
+ f:SetAttribute('type1','spell'); f:SetAttribute('ctrl-type1','none'); f:SetAttribute('ctrl-type','none')
+ local rim=f:CreateTexture(nil,'BACKGROUND'); d.rim=rim; rim:SetAllPoints(); rim:SetTexture('Interface\\AddOns\\KringleShout\\Rounded.tga')
+ local i=f:CreateTexture(nil,'ARTWORK'); d.icon=i; i:SetPoint('TOPLEFT',2,-2); i:SetPoint('BOTTOMRIGHT',-2,2); i:SetTexture(d.texture); i:SetTexCoord(.07,.93,.07,.93)
+ local m=f:CreateMaskTexture(); m:SetAllPoints(i); m:SetTexture('Interface\\AddOns\\KringleShout\\Rounded.tga','CLAMPTOBLACKADDITIVE','CLAMPTOBLACKADDITIVE'); i:AddMaskTexture(m)
+ local swipe=CreateFrame('Cooldown',nil,f,'CooldownFrameTemplate'); d.swipe=swipe; swipe:SetAllPoints(i); swipe:EnableMouse(false); swipe:SetDrawEdge(false); if swipe.SetDrawBling then swipe:SetDrawBling(false) end; if swipe.SetHideCountdownNumbers then swipe:SetHideCountdownNumbers(true) end; swipe:Hide()
+ f:SetScript('OnEnter',function(self)
+  GameTooltip:SetOwner(self,'ANCHOR_TOP'); GameTooltip:SetText(name)
+  GameTooltip:AddLine('Current target: '..(d.source or 'unverified'),.8,.8,.8)
+  if d.expires then GameTooltip:AddLine(math.max(0,math.ceil(d.expires-GetTime()))..'s remaining'..(d.estimated and ' (estimate)' or ''),1,1,1) end
+  GameTooltip:AddLine('Ctrl + drag to move the bar.',.8,.8,.8); GameTooltip:Show()
+ end)
+ f:SetScript('OnLeave',function() GameTooltip:Hide() end)
+ f:HookScript('OnMouseDown',startGhost)
+ f:HookScript('OnMouseUp',function() finishGhost(); applyPending() end)
+ debuffs[#debuffs+1]=d
+end
+makeDebuff('Thunder Clap','clap',{6343,8198,8204,8205,11580,11581},3,{[6343]=10,[8198]=14,[8204]=18,[8205]=22,[11580]=26,[11581]=30})
+makeDebuff('Piercing Howl','howl',{12323},2,{[12323]=6})
+local function refreshDebuffs()
+ if InCombatLockdown() or not KringleShoutDB then return end
+ for _,d in ipairs(debuffs) do
+  d.id=known(d); d.learned=d.id~=nil
+  if d.learned then
+   d.button:SetAttribute('spell1',d.id)
+   local rule=KringleShoutDB.immersive and '[combat] show; hide' or 'show'
+   if d.rule~=rule then RegisterStateDriver(d.button,'visibility',rule); d.rule=rule end
+   buildDebuffGate(d)
+  else
+   if d.rule then UnregisterStateDriver(d.button,'visibility'); d.rule=nil end
+   d.button:Hide()
+  end
+ end
+ placePair(tonumber(KringleShoutDB.x) or 80,tonumber(KringleShoutDB.y) or -150)
+end
+local de=CreateFrame('Frame')
+for _,e in ipairs({'PLAYER_LOGIN','PLAYER_REGEN_ENABLED','PLAYER_REGEN_DISABLED','PLAYER_TARGET_CHANGED','SPELLS_CHANGED','UNIT_SPELLCAST_SUCCEEDED','UNIT_AURA'}) do de:RegisterEvent(e) end
+de:SetScript('OnEvent',function(_,e,unit,castGUID,id)
+ if e=='PLAYER_LOGIN' or e=='SPELLS_CHANGED' or e=='PLAYER_REGEN_ENABLED' then refreshDebuffs() end
+ if e=='PLAYER_TARGET_CHANGED' or e=='PLAYER_REGEN_ENABLED' or e=='PLAYER_REGEN_DISABLED' then resetDebuffs() end
+ if e=='UNIT_SPELLCAST_SUCCEEDED' and readable(unit) and unit=='player' and targetOK() then
+  for _,d in ipairs(debuffs) do if matchID(d,id) then
+   d.castAt=GetTime(); d.expires=d.castAt+d.durations[id]; d.estimated=true; d.confirmed=false
+  end end
+ end
+ for _,d in ipairs(debuffs) do updateDebuff(d) end
+end)
+local elapsed=0
+de:SetScript('OnUpdate',function(_,dt)
+ elapsed=elapsed+dt; if elapsed<.15 then return end; elapsed=0
+ for _,d in ipairs(debuffs) do updateDebuff(d) end
+end)
+local oldCommand=SlashCmdList.KRINGLESHOUT
+SlashCmdList.KRINGLESHOUT=function(msg)
+ oldCommand(msg)
+ local cmd=msg:lower():match('^%s*(%S*)')
+ if cmd=='immersive' or cmd=='immersion' then refreshDebuffs() end
+ if cmd=='status' then
+  for _,d in ipairs(debuffs) do print(d.name..': '..(d.learned and ((d.state or 'gray')..' / '..(d.source or 'unverified')) or 'not learned')) end
+ end
 end
