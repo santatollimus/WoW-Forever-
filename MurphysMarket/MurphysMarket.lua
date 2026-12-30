@@ -1,4 +1,4 @@
-local VERSION = "0.1.76"
+local VERSION = "0.2.1"
 local COOLDOWN = 900
 -- Forever can mark API results secret. Never compare or persist those values.
 local function public(v) return (not issecretvalue or not issecretvalue(v)) and (not canaccessvalue or canaccessvalue(v)) end
@@ -55,6 +55,7 @@ local function registerMarketTooltip()
     end
 end
 local inventory, refreshInventory
+local refreshFilters
 local function refresh()
     if not panel or not MurphysMarketDB then return end
     local s = MurphysMarketDB.markets[key()]
@@ -343,6 +344,8 @@ local function createSellPricing(f, individual)
     slider:SetPoint("TOP",0,-18); slider:SetSize(190,16)
     slider:SetMinMaxValues(-99,2000); slider:SetValueStep(1); slider:SetObeyStepOnDrag(true)
     installPrecisionPricing(slider)
+    -- The template's "Low" and "High" captions sit on top of Base and Reset.
+    for _,name in ipairs({"Low","High","Text"}) do local caption=slider[name]; if caption then caption:SetText(""); caption:Hide() end end
     local reset=CreateFrame("Button",nil,box,"UIPanelButtonTemplate")
     reset:SetSize(62,20); reset:SetPoint("TOPRIGHT",0,-42); reset:SetText("Reset")
     local ref=box:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
@@ -350,7 +353,10 @@ local function createSellPricing(f, individual)
     local base,last,identity=nil,nil,nil
     local syncing=false
     local function money(c)
-        return string.format("%dg %02ds %02dc",math.floor(c/10000),math.floor(c%10000/100),c%100)
+        local function coin(n,kind) return n.."|TInterface\\MoneyFrame\\UI-"..kind.."Icon:12:12:1:0|t" end
+        local g,s,k=math.floor(c/10000),math.floor(c%10000/100),c%100
+        if g>0 then return coin(g,"Gold").." "..coin(s,"Silver").." "..coin(k,"Copper") elseif s>0 then return coin(s,"Silver").." "..coin(k,"Copper") end
+        return coin(k,"Copper")
     end
     local function preference()
         local p=MurphysMarketDB and MurphysMarketDB.sellMarkup
@@ -664,15 +670,66 @@ local function createPanel()
     createSellPricing(host.ItemSellFrame, true)
     createScanStrip()
     installBuyoutPosition()
+    if MurphysMarketCreateFilters then
+        local ok,result=pcall(MurphysMarketCreateFilters,host,function() return MurphysMarketDB and MurphysMarketDB.markets[key()] end)
+        if ok then refreshFilters=result else print("Murphy's Market: filter panel unavailable: "..tostring(result)) end
+    end
+    if MurphysMarketCreateSellPanel then
+        local ok,err=pcall(MurphysMarketCreateSellPanel,host,function() return MurphysMarketDB and MurphysMarketDB.markets[key()] end)
+        if not ok then print("Murphy's Market: sell panel unavailable: "..tostring(err)) end
+    end
     lastTab=host.BuyTab
     return true
+end
+-- Weapons and armor with random stats share one item ID. Keep each suffix ("of the Owl") apart.
+local function addVariant(r,id,index,name,count,buyout)
+    if r.gear==nil then
+        local class=C_Item and C_Item.GetItemInfoInstant and select(6,C_Item.GetItemInfoInstant(id))
+        r.gear=class==2 or class==4
+    end
+    if not r.gear or not MurphysSuffixOf then return end
+    local link=C_AuctionHouse.GetReplicateItemLink and C_AuctionHouse.GetReplicateItemLink(index)
+    if not public(link) or type(link)~="string" then link=nil end
+    local shown=link and link:match("|h%[(.-)%]|h") or (public(name) and type(name)=="string" and name) or ""
+    local number=link and tonumber(link:match("item:%d+:[^:]*:[^:]*:[^:]*:[^:]*:[^:]*:(%-?%d+)"))
+    local rolled=number~=nil and number~=0
+    local suffix,known=MurphysSuffixOf(shown)
+    if rolled and not known and C_Item.GetItemInfo then
+        local full=C_Item.GetItemInfo(link)
+        if public(full) and type(full)=="string" then local s,k=MurphysSuffixOf(full); if s and (k or not suffix) then shown,suffix,known=full,s,k end end
+    end
+    suffix=suffix or ""
+    r.variants=r.variants or {}
+    local v=r.variants[suffix]; if not v then v={quantity=0,prices={}}; r.variants[suffix]=v end
+    v.quantity=v.quantity+count
+    if shown~="" then v.name=shown end
+    if rolled then v.rolled=true; v.link=v.link or link end
+    if finite(buyout) and buyout>0 then local p=buyout/count; v.prices[#v.prices+1]=p; v.minBuyout=math.min(v.minBuyout or p,p) end
+end
+local function median(p)
+    table.sort(p); local n=#p
+    if n>0 then return (p[math.floor((n+1)/2)]+p[math.ceil((n+1)/2)])/2 end
+end
+-- Drop the split again for items whose own name just happens to contain "of ...".
+local function finishVariants(r,id)
+    r.gear=nil; if not r.variants then return end
+    local base=C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id); base=public(base) and type(base)=="string" and base or nil
+    local kinds,random=0,false
+    for s,v in pairs(r.variants) do
+        if s~="" then
+            kinds=kinds+1
+            if v.rolled or (MurphysItemSuffixes[s] and base and base~=v.name) then random=true end
+        end
+    end
+    if not random and kinds<2 then r.variants=nil; return end
+    for _,v in pairs(r.variants) do v.buyoutListings=#v.prices; v.medianBuyout=median(v.prices); v.prices=nil; v.rolled=nil end
 end
 local function process()
     local j = job
     local shouldYield=workLimit(300,35)
     local processed=0
     while j.index < j.total do
-        local name, _, count, quality, _, _, _, _, _, buyout, _, _, _, _, _, _, id = C_AuctionHouse.GetReplicateItemInfo(j.index)
+        local name, _, count, quality, _, level, levelType, _, _, buyout, _, _, _, _, _, _, id = C_AuctionHouse.GetReplicateItemInfo(j.index)
         j.index = j.index + 1
         if finite(id) and id>0 and finite(count) and count>0 then
             local r=j.items[id]
@@ -680,12 +737,14 @@ local function process()
             r.listings=r.listings+1; r.quantity=r.quantity+count
             if public(name) and type(name)=="string" and name~="" then r.name=name end
             if finite(quality) and quality>=0 then r.quality=quality end
+            if finite(level) and level>=0 and public(levelType) and (levelType==nil or levelType=="" or levelType=="REQ_LEVEL_ABBR") then r.level=level end
             if finite(buyout) and buyout>0 then
                 local p=buyout/count
                 r.prices[#r.prices+1]=p; r.buyoutQuantity=r.buyoutQuantity+count
                 local tier=r.priceTiers[p]; if not tier then tier={qty=0,cost=0}; r.priceTiers[p]=tier end; tier.qty=tier.qty+count; tier.cost=tier.cost+buyout
                 r.minBuyout=math.min(r.minBuyout or p,p)
             end
+            addVariant(r,id,j.index-1,name,count,buyout)
         else j.skipped=j.skipped+1 end
         processed=processed+1
         if shouldYield(processed) then break end
@@ -698,15 +757,16 @@ local function summarize()
     for i=1,150 do
         local id,r=next(j.items,j.cursor)
         if not id then
-            MurphysMarketDB.markets[j.key]={timestamp=now(),listings=j.total,uniqueItems=j.unique,skipped=j.skipped,items=j.items}
+            MurphysMarketDB.markets[j.key]={timestamp=now(),suffixes=true,listings=j.total,uniqueItems=j.unique,skipped=j.skipped,items=j.items}
             state,job="idle",nil
             message=string.format("Saved %d item IDs; %d unreadable listings. /reload to flush to disk.",j.unique,j.skipped)
-            print("Murphy's Market: "..message); refresh(); if inventory and inventory:IsVisible() then refreshInventory() end; return
+            print("Murphy's Market: "..message); refresh(); if inventory and inventory:IsVisible() then refreshInventory() end; if refreshFilters then refreshFilters() end; return
         end
         j.cursor=id
         local p=r.prices; table.sort(p); local n=#p
         if n>0 then r.medianBuyout=(p[math.floor((n+1)/2)]+p[math.ceil((n+1)/2)])/2 end
         r.buyoutListings=n; r.prices=nil
+        finishVariants(r,id)
         if C_Item and C_Item.GetItemInfo then
             local name,_,_,_,_,_,_,_,_,_,vendor=C_Item.GetItemInfo(id)
             if public(name) and type(name)=="string" then r.name=r.name or name end

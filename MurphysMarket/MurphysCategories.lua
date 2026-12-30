@@ -71,7 +71,7 @@ function MurphysFilterPresets(button,scope,getState,applyState,defaultState)
     pageText=menu:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall'); pageText:SetPoint('TOP',0,-291)
     local function open(focus)
         if InCombatLockdown() then return end
-        local theme=MurphysWindowThemes[MurphysWindowFaction()]; menu:SetBackdropColor(theme.bg[1],theme.bg[2],theme.bg[3],1); menu:SetBackdropBorderColor(unpack(theme.border)); heading:SetTextColor(unpack(theme.color))
+        local theme=MurphysWindowColors(); menu:SetBackdropColor(theme.bg[1],theme.bg[2],theme.bg[3],1); menu:SetBackdropBorderColor(unpack(theme.border)); heading:SetTextColor(unpack(theme.color))
         pending=nil; name:SetText(''); sync(); GameTooltip:Hide(); menu:Show(); if focus then name:SetFocus() end
     end
     button:RegisterForClicks('LeftButtonUp'); button:SetScript('OnClick',function() if InCombatLockdown() then return end; if menu:IsShown() then close() else open(false) end end)

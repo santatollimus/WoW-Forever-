@@ -311,7 +311,7 @@ end
 local footer=label(12,-280,455,20,'Protected, quest, equipment and uncommon+ items excluded.')
 footer:ClearAllPoints(); footer:SetPoint('BOTTOMLEFT',12,12)
 local function theme()
- local t=MurphysWindowThemes[MurphysWindowFaction()]; frame:SetBackdropColor(unpack(t.bg)); frame:SetBackdropBorderColor(unpack(t.border)); title:SetTextColor(unpack(t.color))
+ local t=MurphysWindowColors(); frame:SetBackdropColor(unpack(t.bg)); frame:SetBackdropBorderColor(unpack(t.border)); title:SetTextColor(unpack(t.color))
  for i,w in ipairs(widgets) do w.b.bg:SetColorTexture(t.row[1],t.row[2],t.row[3],i%2==0 and .8 or .35) end
 end
 local anchoredTarget
@@ -330,7 +330,7 @@ end
 draw=function()
  local visible=visibleRows(); offset=math.max(0,math.min(offset,scrollLimit()))
  syncing=true; scroll:SetMinMaxValues(0,math.max(1,scrollLimit())); scroll:SetValue(offset); scroll:SetShown(scrollLimit()>0); syncing=false
- local t=MurphysWindowThemes[MurphysWindowFaction()]
+ local t=MurphysWindowColors()
  for i=1,math.min(visible,#rows) do
   local w=widgets[i] or makeRow(i); widgets[i]=w
   local r=rows[offset+i]

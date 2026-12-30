@@ -22,7 +22,7 @@ local spells={
  {key='swiftmend',at=40,needsHot=true,ranks={18562}},
  {key='moonfire',at=0,hot=12,first=9,enemy=true,color={.62,.5,1},ranks={8921,8924,8925,8926,8927,8928,8929,9833,9834,9835,26987,26988}},
 }
-local defaults={size=34,always=true,x=0,y=-200,auras=true,bar=true,fxX=0,fxY=0,fxSize=100,hurt=true,hurtAt=50,headsIcons=true,headsAuras=true}
+local defaults={size=34,always=true,x=0,y=-200,auras=true,bar=true,fxX=0,fxY=0,fxSize=100,hurt=true,hurtAt=50,headsIcons=true,headsAuras=true,headsHots=true,theme='forest'}
 local db
 -- The health % a spell alerts at. Regrowth never waits longer than Healing Touch: if that is
 -- due and Regrowth is missing, both light up.
@@ -560,9 +560,21 @@ local function openPanel()
  local close=CreateFrame('Button',nil,p,'UIPanelCloseButton'); close:SetPoint('TOPRIGHT')
  local controls={}
  local y=-40
+ -- Looks: forest = gunmetal grey window, neon green edges and titles, forest green lines.
+ local heads,lines,lists={},{},{}
+ local function paintTheme()
+  local forest=db.theme=='forest'
+  p:SetBackdropColor(unpack(forest and {.105,.115,.125,.97} or {.07,.08,.10,.96}))
+  p:SetBackdropBorderColor(unpack(forest and {.22,1,.08,1} or {.35,.39,.42,1}))
+  title:SetTextColor(unpack(forest and {.45,1,.2} or {1,.82,0}))
+  for _,h in ipairs(heads) do h:SetTextColor(unpack(forest and {.45,1,.2} or {1,.82,0})) end
+  for _,l in ipairs(lines) do l:SetColorTexture(unpack(forest and {.13,.42,.16,.9} or {.35,.39,.42,.6})) end
+  for _,l in ipairs(lists) do l:SetBackdropColor(unpack(forest and {.08,.09,.10,.98} or {.05,.06,.08,.98})); l:SetBackdropBorderColor(unpack(forest and {.13,.55,.18,1} or {.45,.49,.52,1})) end
+ end
+ controls[#controls+1]=paintTheme
  local function header(text)
-  local h=p:CreateFontString(nil,'OVERLAY','GameFontNormal'); h:SetPoint('TOPLEFT',16,y); h:SetText(text)
-  local line=p:CreateTexture(nil,'ARTWORK'); line:SetColorTexture(.35,.39,.42,.6); line:SetHeight(1)
+  local h=p:CreateFontString(nil,'OVERLAY','GameFontNormal'); h:SetPoint('TOPLEFT',16,y); h:SetText(text); heads[#heads+1]=h
+  local line=p:CreateTexture(nil,'ARTWORK'); line:SetColorTexture(.35,.39,.42,.6); line:SetHeight(1); lines[#lines+1]=line
   line:SetPoint('TOPLEFT',16,y-16); line:SetPoint('TOPRIGHT',-16,y-16); y=y-30
  end
  local function slider(label,lo,hi,get,set,fmt)
@@ -630,6 +642,7 @@ local function openPanel()
  check('Show the icon bar',function() return db.bar end,function(v) if later() then return end; db.bar=v; layout(); return true end)
  check('Always show (even out of combat)',function() return db.always end,function(v) if later() then return end; db.always=v; visibility(); return true end)
  check('Heads-up borders on the icons',function() return db.headsIcons end,function(v) db.headsIcons=v; return true end)
+ check('Heads-ups for HoTs (Rejuv, Regrowth)',function() return db.headsHots~=false end,function(v) db.headsHots=v; return true end)
  slider('Icon size',16,100,function() return db.size end,function(v) if InCombatLockdown() then return end; db.size=v; layout() end)
  header('When you are hurt')
  check('Red smoke brackets at the screen edges',function() return db.hurt end,function(v) db.hurt=v; return true end)
@@ -646,7 +659,7 @@ local function openPanel()
  local pick=button('',86,250,nil); pick:SetPoint('TOPLEFT',86,y)
  local list=CreateFrame('Frame',nil,p,'BackdropTemplate'); list:SetPoint('TOPLEFT',pick,'BOTTOMLEFT',0,-2); list:SetSize(250,#choices*22+8)
  list:SetFrameLevel(pick:GetFrameLevel()+10); list:Hide()
- list:SetBackdrop({bgFile='Interface\\Buttons\\WHITE8X8',edgeFile='Interface\\Buttons\\WHITE8X8',edgeSize=1}); list:SetBackdropColor(.05,.06,.08,.98); list:SetBackdropBorderColor(.45,.49,.52,1)
+ list:SetBackdrop({bgFile='Interface\\Buttons\\WHITE8X8',edgeFile='Interface\\Buttons\\WHITE8X8',edgeSize=1}); list:SetBackdropColor(.05,.06,.08,.98); list:SetBackdropBorderColor(.45,.49,.52,1); lists[#lists+1]=list
  local function choose(c)
   fxPreview=c[2] and c[2]~='hurt' and {key=c[2],soft=c[3]} or nil
   hurtPreview=c[2]=='hurt' or nil
@@ -686,6 +699,8 @@ local function openPanel()
  button('Reset this one',24,150,function() local c=adj(); c.x,c.y,c.size,c.alpha,c.color,c.center=0,0,100,100,nil,0; recolor(sel or 'rejuv'); p.refresh() end)
  button('Check status',186,150,function() SlashCmdList.BOONHEAL('status') end)
  y=y-34
+ check('Forest look (gunmetal + neon green)',function() return db.theme=='forest' end,function(v) db.theme=v and 'forest' or 'classic'; paintTheme(); return true end)
+ y=y-4
  button('Reset everything',24,312,function()
   if later() then return end
   for k,v in pairs(defaults) do db[k]=v end; for _,s in ipairs(spells) do db[s.key]=s.at end; db.fx=nil; recolorAll()
@@ -722,6 +737,9 @@ local function update()
    local falling=up and left~=nil and left<=HEADS_UP
    local near=s.pre and not up and noMana~=true
    s.ending=falling or near
+   -- Heads-ups for heals over time (Rejuvenation, Regrowth) can be switched off on their own;
+   -- Healing Touch and Moonfire keep theirs.
+   if s.hot and not s.enemy and db.headsHots==false then s.ending=false end
    -- A heal only warns when they are hurt enough to need it again. The game judges
    -- hidden health, through this layer's opacity.
    local function soonAlpha() return (s.enemy or s.track and falling) and 1 or near and nearAlpha(s,on) or alertAlpha(s,on) end
@@ -870,6 +888,7 @@ SlashCmdList.BOONHEAL=function(msg)
  end end
  if InCombatLockdown() and (cmd=='size' or cmd=='always' or cmd=='reset' or cmd=='bar') then say('change that after combat.'); return end
  if cmd=='hurt' and n then db.hurtAt=math.max(1,math.min(100,math.floor(n))); if fxPanel then fxPanel.refresh() end; say('red brackets below '..db.hurtAt..'% of your health')
+ elseif cmd=='headsup' and arg=='hots' then db.headsHots=db.headsHots==false; if fxPanel then fxPanel.refresh() end; say('heads-ups for HoTs '..(db.headsHots~=false and 'on' or 'off'))
  elseif cmd=='headsup' and arg=='icons' then db.headsIcons=not db.headsIcons; if fxPanel then fxPanel.refresh() end; say('heads-up borders '..(db.headsIcons and 'on' or 'off'))
  elseif cmd=='headsup' and arg=='auras' then db.headsAuras=not db.headsAuras; if fxPanel then fxPanel.refresh() end; say('heads-up auras '..(db.headsAuras and 'on' or 'off'))
  elseif cmd=='hurt' then db.hurt=not db.hurt; if fxPanel then fxPanel.refresh() end; say('red brackets '..(db.hurt and 'on' or 'off'))

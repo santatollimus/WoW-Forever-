@@ -1,12 +1,44 @@
 -- Shared presentation and vertical resizing. No inventory operations.
 MurphysWindowThemes={
  Alliance={bg={.075,.065,.05,.98},border={.65,.49,.24,1},color={1,.82,0},row={.17,.14,.10}},
- Horde={bg={.045,.075,.04,.98},border={.38,.65,.18,1},color={.68,.92,.28},row={.10,.17,.08}}
+ Horde={bg={.045,.075,.04,.98},border={.38,.65,.18,1},color={.68,.92,.28},row={.10,.17,.08}},
+ -- Gunmetal grey windows, neon green edges and titles, forest green rows. /madvisor forest
+ Forest={bg={.105,.115,.125,.98},border={.22,1,.08,1},color={.45,1,.2},row={.07,.20,.09}}
 }
+-- Colours for every Murphy window. The Advisor's voice and portrait still follow the faction.
+function MurphysWindowColors()
+ if MurphysMarketDB and MurphysMarketDB.colorTheme=='Forest' then return MurphysWindowThemes.Forest end
+ return MurphysWindowThemes[MurphysWindowFaction()] or MurphysWindowThemes.Alliance
+end
 function MurphysWindowFaction()
  local mode=MurphysMarketDB and MurphysMarketDB.advisorTheme
  if mode=='Alliance' or mode=='Horde' then return mode end
  return UnitFactionGroup('player')=='Horde' and 'Horde' or 'Alliance'
+end
+-- Shift-click an item link into chat, safely. While the game locks chat (combat in an
+-- instance, encounters) the chat box holds secret text, and an addon typing into it then
+-- breaks the box ("secret string ... tainted by MurphysMarket"). So during the lock, or for a
+-- hidden (secret) link, the link is shown in your chat window instead of typed into the box.
+-- Ctrl+left-click (or whatever the game's dressing room click is bound to). Returns true when it
+-- was that click, so the caller does nothing else with it. Items without a look are ignored.
+function MurphysTryDressUp(link,which)
+ if which and which~='LeftButton' or not IsModifiedClick or not IsModifiedClick('DRESSUP') then return false end
+ if type(link)=='string' and not (type(issecretvalue)=='function' and issecretvalue(link)) and DressUpLink then DressUpLink(link) end
+ return true
+end
+function MurphysInsertLink(link)
+ if type(link)~='string' or (type(issecretvalue)=='function' and issecretvalue(link)) then return end
+ local locked=false
+ if C_ChatInfo and type(C_ChatInfo.InChatMessagingLockdown)=='function' then
+  local ok,v=pcall(C_ChatInfo.InChatMessagingLockdown); locked=ok and v==true
+ else
+  locked=InCombatLockdown() and IsInInstance and IsInInstance()==true
+ end
+ if locked then
+  if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cffd9b45aMurphy:|r "..link.." (chat is locked right now; shift-click again after combat to link it)") end
+  return
+ end
+ if ChatEdit_InsertLink then ChatEdit_InsertLink(link) end
 end
 function MurphysWindowResize(frame,key,minimum,initial,changed,finished)
  local handle=CreateFrame('Frame',nil,frame)

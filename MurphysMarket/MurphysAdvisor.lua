@@ -173,6 +173,7 @@ local function dungeonCell(r,c)
   link:SetScript('OnHide',function(self) if GameTooltip:IsOwned(self) then GameTooltip:Hide() end end)
   link:SetScript('OnClick',function(self)
    local v=self.result; if not v then return end
+   if v.id and not v.class and self.key~='zone' and MurphysTryDressUp('item:'..v.id) then return end
    if self.key=='zone' or (self.key=='name' and v.class) then
     if MurphysMapFocusDungeon then MurphysMapFocusDungeon(v.zone,v.name) end -- advisor stays open
    elseif (self.key=='source' or (self.key=='name' and not v.class)) and v.id and dUI.inspectItem then dUI.inspectItem(v) end
@@ -604,7 +605,7 @@ local function applyProfile()
  active=profiles[chosenProfile()]
  portrait:SetTexture(media..active.portrait)
  intro:SetText(active.intro)
- local theme=MurphysWindowThemes[chosenProfile()]; f:SetBackdropColor(unpack(theme.bg)); f:SetBackdropBorderColor(unpack(theme.border)); title:SetTextColor(unpack(theme.color))
+ local theme=MurphysWindowColors(); f:SetBackdropColor(unpack(theme.bg)); f:SetBackdropBorderColor(unpack(theme.border)); title:SetTextColor(unpack(theme.color))
 end
 local handles={}
 local serial=0
@@ -692,13 +693,20 @@ SLASH_MURPHYSADVISOR1='/madvisor'
 SlashCmdList.MURPHYSADVISOR=function(msg)
  local arg=(msg or ''):lower():match('^%s*(.-)%s*$')
  if arg=='' then MurphysAdvisorToggle(); return end
+ if arg=='forest' then
+  MurphysMarketDB=MurphysMarketDB or {}; MurphysMarketDB.colorTheme='Forest'
+  if MurphysBagsApplyTheme then MurphysBagsApplyTheme() end
+  if MurphysBankApplyTheme then MurphysBankApplyTheme() end
+  print("Murphy's windows: gunmetal + neon green + forest green (applies on next open). /madvisor auto to go back.")
+  return
+ end
  if arg=='auto' or arg=='alliance' or arg=='horde' then
-  MurphysMarketDB=MurphysMarketDB or {}
+  MurphysMarketDB=MurphysMarketDB or {}; MurphysMarketDB.colorTheme=nil
   MurphysMarketDB.advisorTheme=arg=='auto' and nil or (arg=='alliance' and 'Alliance' or arg=='horde' and 'Horde' or nil)
   if MurphysBagsApplyTheme then MurphysBagsApplyTheme() end
   if MurphysBankApplyTheme then MurphysBankApplyTheme() end
   print("Murphy's Advisor: "..chosenProfile().." ("..arg.."; applies on next open).")
- else print('/madvisor [auto | alliance | horde]') end
+ else print('/madvisor [auto | alliance | horde | forest]') end
 end
 
 MurphysWindowResize(f,'advisor',425,630,function()

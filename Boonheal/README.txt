@@ -1,4 +1,4 @@
-Boonheal 0.4.6 - druid healing cues. Type /bh to open the settings window.
+BoonHelp 0.5.3 (was Boonheal) - druid healing cues. Type /bh to open the settings window.
 
 WHAT IT DOES
 Boonheal watches your friendly target, or you when you have no friendly target, and tells you
@@ -31,6 +31,25 @@ NOTES
   The backup heal-over-time check is adapted from PowerAuras (MIT, see PowerAuras-LICENSE.txt).
 
 CHANGES
+0.5.3: Rogue energy bar shows just the bar, no number on it.
+0.5.2: Rogue energy bar works: energy is often a hidden (secret) number, and it is now passed
+straight to the bar and its number instead of being skipped (which left the bar stuck full).
+0.5.1: Rogue: /bh icons hides the spell icons and keeps only the combo points and energy bar
+(Shift + drag the energy bar to move it). /bh icons again brings them back.
+0.5.0: Boonheal becomes BoonHelp and adds a rogue helper (BoonHelpRogue.lua, rogues only; the
+druid side is unchanged and keeps all its settings - the folder is still "Boonheal" on purpose).
+Rogue: a bar of your rogue spells that grows as you learn them (Sinister Strike, Eviscerate,
+Backstab, Slice and Dice, Kick, Gouge, Cheap Shot, Garrote, Ambush, Kidney Shot, Evasion, Sprint,
+Vanish, Stealth). Click to cast. 5 combo point pips and an energy bar above it. Gold/green glow:
+Eviscerate/Kidney Shot at 3+ combo points (/bh finisher N), Slice and Dice missing or under 3s,
+Kick/Gouge when the target casts, openers while stealthed, Evasion/Vanish under 35% health.
+Shown in combat, with an enemy target or stealthed (/bh always for all the time).
+Shift + drag an icon to move. /bh for all options.
+0.4.8: Forest look for the /bh window: gunmetal grey, neon green edges and titles, forest green lines.
+On by default; untick "Forest look" at the bottom of /bh for the old grey.
+0.4.7: HoT heads-ups can be turned off on their own. In /bh: "Heads-ups for HoTs (Rejuv, Regrowth)",
+on by default. Off = no heads-up for Rejuvenation or Regrowth (icons or auras); Healing Touch and
+Moonfire keep theirs. Also /bh headsup hots.
 0.4.6: Pre-alerts can be hidden. In /bh: "Heads-up borders" (icon bar) and "Heads-up auras" (heal auras),
 both on by default. Also /bh headsup icons and /bh headsup auras.
 0.4.5: Works in and out of combat: the icon bar and heal auras stay on all the time (Always show is now

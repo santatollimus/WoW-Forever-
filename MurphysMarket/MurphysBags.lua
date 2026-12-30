@@ -287,7 +287,7 @@ remote:SetPoint("TOPLEFT",frame,"TOPLEFT",793,-43); remote:SetSize(30,30)
 local remoteIcon=remote:CreateTexture(nil,"ARTWORK"); remoteIcon:SetAllPoints(); remoteIcon:SetTexture("Interface\\Icons\\INV_Gizmo_02")
 local bagTheme=MurphysWindowThemes.Alliance
 local function applyBagTheme()
- local horde=MurphysWindowFaction()=="Horde"; bagTheme=MurphysWindowThemes[horde and "Horde" or "Alliance"]
+ local horde=MurphysWindowFaction()=="Horde"; bagTheme=MurphysWindowColors()
  frame:SetBackdropColor(unpack(bagTheme.bg)); frame:SetBackdropBorderColor(unpack(bagTheme.border)); title:SetTextColor(unpack(bagTheme.color))
  remoteIcon:SetTexture(horde and "Interface\\AddOns\\MurphysMarket\\Media\\SoulCrystal" or "Interface\\Icons\\INV_Gizmo_02")
 end
@@ -769,11 +769,12 @@ local function makeRow(i)
             if not secureReady then quantityClick(self.record) end
             return
         end
+        if self.record and not self.record.empty and MurphysTryDressUp(self.record.link,which) then return end
         -- Modified clicks are non-destructive, even with no active chat edit box.
         if which=="LeftButton" and IsShiftKeyDown and IsShiftKeyDown() then
             local r=self.record
-            if r and not r.empty and type(r.link)=="string" and ChatEdit_InsertLink then
-                ChatEdit_InsertLink(r.link)
+            if r and not r.empty and type(r.link)=="string" then
+                MurphysInsertLink(r.link)
             end
             return
         end

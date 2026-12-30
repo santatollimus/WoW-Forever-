@@ -26,7 +26,7 @@ local function button(x,y,w,h,t,fn) local b=CreateFrame('Button',nil,f,'UIPanelB
 local title=label(f,16,-7,700,28,"Murphy's Bank  |  Inventory",nil,'GameFontNormalLarge')
 local bankTheme=MurphysWindowThemes.Alliance
 local function applyBankTheme()
- bankTheme=MurphysWindowThemes[MurphysWindowFaction()]
+ bankTheme=MurphysWindowColors()
  f:SetBackdropColor(unpack(bankTheme.bg)); f:SetBackdropBorderColor(unpack(bankTheme.border)); title:SetTextColor(unpack(bankTheme.color))
 end
 local drag=CreateFrame('Frame',nil,f); drag:SetPoint('TOPLEFT',12,-4); drag:SetSize(770,30); drag:EnableMouse(true); drag:RegisterForDrag('LeftButton'); drag:SetScript('OnDragStart',function() if not InCombatLockdown() then f:StartMoving() end end); drag:SetScript('OnDragStop',function() f:StopMovingOrSizing(); local x,y=f:GetCenter(); if x and y then db().windowPosition={x=x-UIParent:GetWidth()/2,y=y-UIParent:GetHeight()/2} end end)
@@ -138,7 +138,8 @@ function MurphysBankRefresh() if f:IsShown() and not InCombatLockdown() then ref
 local function scrollBy(d) offset=offset-d*(mode=='details' and 3 or 1); render() end
 local function action(self,which)
  local r=self.record; if not r then return end
- if which=='LeftButton' and IsShiftKeyDown and IsShiftKeyDown() then if r.link and ChatEdit_InsertLink then ChatEdit_InsertLink(r.link) end; return end
+ if MurphysTryDressUp(r.link,which) then return end
+ if which=='LeftButton' and IsShiftKeyDown and IsShiftKeyDown() then if r.link then MurphysInsertLink(r.link) end; return end
  if which~='RightButton' or not live or nativeMode or InCombatLockdown() or not BankFrame or not BankFrame:IsShown() or not GetCursorInfo or GetCursorInfo() or (SpellIsTargeting and SpellIsTargeting()) then return end
  if (MailFrame and MailFrame:IsShown()) or (TradeFrame and TradeFrame:IsShown()) or (MerchantFrame and MerchantFrame:IsShown()) or (AuctionHouseFrame and AuctionHouseFrame:IsShown()) then return end
  local ok,info=pcall(C_Container.GetContainerItemInfo,r.bag,r.slot); if not ok or not safe(info) or type(info)~='table' or (canaccesstable and not canaccesstable(info)) or safe(info.itemID)~=r.id or safe(info.stackCount)~=r.stackQty or safe(info.hyperlink)~=r.link or safe(info.isLocked)~=false then print("Murphy's Bank: stack changed; refresh first."); return end

@@ -1,6 +1,7 @@
 ## Interface: 16001
-## Title: Boonheal
-## Notes: Druid healing cues for your friendly target or yourself: icons, smoky heal auras and red hurt brackets, plus Moonfire. /bh
-## Version: 0.4.6
-## SavedVariablesPerCharacter: BoonhealDB
+## Title: BoonHelp
+## Notes: Class helper. Druid: healing cues for your friendly target or yourself (icons, smoky heal auras, red hurt brackets, Moonfire). Rogue: a spell bar that grows as you learn, combo points, energy and glowing spells to press. /bh
+## Version: 0.5.3
+## SavedVariablesPerCharacter: BoonhealDB, BoonHelpRogueDB
 Boonheal.lua
+BoonHelpRogue.lua

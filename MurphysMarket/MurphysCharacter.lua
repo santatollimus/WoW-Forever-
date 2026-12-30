@@ -1,4 +1,4 @@
--- Murphy's Character Sheet 0.0.13: equipped gear and character stats in one window, themed like
+-- Murphy's Character Sheet 0.0.14: equipped gear and character stats in one window, themed like
 -- Murphy's Bags/Bank (Alliance gold / Horde green). Each item stat is one coloured number
 -- (the colour says which stat); special effects stay in the hover tooltip.
 -- "Copy for Murphy" puts everything in a pre-selected text box: press Ctrl+C.
@@ -87,7 +87,7 @@ for i,s in ipairs(SLOTS) do
  r.slot=s[1]; r.label=s[2]
  r:SetScript("OnEnter",function(self) if self.link then if not pcall(GameTooltip.SetOwner,GameTooltip,self,"ANCHOR_CURSOR_RIGHT",16,0) then GameTooltip:SetOwner(self,"ANCHOR_CURSOR") end GameTooltip:SetInventoryItem("player",self.slot) GameTooltip:Show() end end)
  r:SetScript("OnLeave",function() GameTooltip:Hide() end)
- r:SetScript("OnClick",function(self) if self.link and IsModifiedClick and IsModifiedClick("CHATLINK") and ChatEdit_InsertLink then ChatEdit_InsertLink(self.link) end end)
+ r:SetScript("OnClick",function(self) if self.link and MurphysTryDressUp(self.link) then return end if self.link and IsModifiedClick and IsModifiedClick("CHATLINK") and MurphysInsertLink then MurphysInsertLink(self.link) end end)
  rows[i]=r
 end
 -- Stats pane: section headers and name/value lines.
@@ -132,7 +132,7 @@ local function rightPane() MurphysMarketDB=MurphysMarketDB or {}; return Murphys
 local view="all"
 local snapshot={}
 local function applyTheme()
- local th=MurphysWindowThemes and MurphysWindowThemes[MurphysWindowFaction and MurphysWindowFaction() or "Alliance"] or {bg={.075,.065,.05,.98},border={.65,.49,.24,1},color={1,.82,0},row={.17,.14,.10}}
+ local th=MurphysWindowColors and MurphysWindowColors() or {bg={.075,.065,.05,.98},border={.65,.49,.24,1},color={1,.82,0},row={.17,.14,.10}}
  f:SetBackdropColor(unpack(th.bg)); f:SetBackdropBorderColor(unpack(th.border)); title:SetTextColor(unpack(th.color))
  for i,r in ipairs(rows) do local c=th.row; r.bg:SetColorTexture(c[1],c[2],c[3],i%2==0 and .55 or .25) end
 end
@@ -267,7 +267,8 @@ l:SetScript("OnEvent",function() pcall(addSheetButton) end)
 
 -- Window stacking for all of Murphy's windows: the one you open or click comes to the front,
 -- so another window's text no longer shows through it (old layering bug).
-local stackNames={"MurphysBagsFrame","MurphysBankFrame","MurphysCharacterFrame","MurphysAdvisorFrame","MurphysLootAdvisorFrame"}
+-- ForeverCraft joins in, so it stacks cleanly with Murphy's windows too.
+local stackNames={"MurphysBagsFrame","MurphysBankFrame","MurphysCharacterFrame","MurphysAdvisorFrame","MurphysLootAdvisorFrame","ForeverCraftFrame"}
 -- Raising alone was not enough: a window's rows can sit at higher levels than another
 -- window's background. So the front window gets its own drawing layer (DIALOG) and the
 -- others step back one layer (HIGH), which keeps each window whole.

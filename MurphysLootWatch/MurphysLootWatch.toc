@@ -1,0 +1,5 @@
+## Interface: 16001
+## Title: Murphy's Loot Watch
+## Notes: Announces winning Need rolls to party chat.
+## Version: 0.2.0
+MurphysLootWatch.lua

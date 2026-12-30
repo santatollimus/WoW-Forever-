@@ -1,5 +1,5 @@
 ## Interface: 16001
 ## Title: Murphy's LFG
 ## Notes: Native Group Browser filters
-## Version: 0.1.0-alpha.9
+## Version: 0.1.0-alpha.10
 MurphysLFG.lua
