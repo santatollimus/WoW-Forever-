@@ -275,3 +275,6 @@ Selective nameplate presentation moved to ABR alpha.54. /sb nameplates forwards 
 
 ## 0.8.1
 - Water (low-mana) alerts now follow Sparkle Commentary: turn commentary off and he stops asking people to drink. Snack lines still show as before.
+
+## 0.8.2
+- Fixed a Lua error in SparkleRadar when hovering players: the tooltip unit can be a secret value now, and it is skipped instead of compared.

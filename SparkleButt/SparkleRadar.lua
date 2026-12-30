@@ -106,7 +106,7 @@ local function displayedUnitName(unit, baseName, guid, isPlayer)
   if not (GameTooltip and safe(GameTooltip.IsShown, GameTooltip)) then return full end
   if type(GameTooltip.GetUnit) ~= "function" then return full end
   local ok, _, tooltipUnit = pcall(GameTooltip.GetUnit, GameTooltip)
-  if not ok or type(tooltipUnit) ~= "string" or tooltipUnit == "" then return full end
+  if not ok or (type(issecretvalue) == "function" and issecretvalue(tooltipUnit)) or type(tooltipUnit) ~= "string" or tooltipUnit == "" then return full end
   local tooltipGUID = safe(UnitGUID, tooltipUnit)
   if not guid or tooltipGUID ~= guid then return full end
   local line = _G.GameTooltipTextLeft1
@@ -125,7 +125,7 @@ local function questTooltipEvidence(guid)
   if not (GameTooltip and safe(GameTooltip.IsShown, GameTooltip)) then return false, "tooltip-hidden" end
   if type(GameTooltip.GetUnit) ~= "function" then return false, "no-tooltip-unit-api" end
   local ok, _, tooltipUnit = pcall(GameTooltip.GetUnit, GameTooltip)
-  if not ok or type(tooltipUnit) ~= "string" or tooltipUnit == "" then return false, "tooltip-not-unit" end
+  if not ok or (type(issecretvalue) == "function" and issecretvalue(tooltipUnit)) or type(tooltipUnit) ~= "string" or tooltipUnit == "" then return false, "tooltip-not-unit" end
   if not guid or safe(UnitGUID, tooltipUnit) ~= guid then return false, "tooltip-other-unit" end
   local count = safe(GameTooltip.NumLines, GameTooltip) or 0
   local hasQuestSection, sectionComplete = false, false
